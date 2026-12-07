@@ -1,27 +1,15 @@
 (function () {
   "use strict";
 
-  const STORAGE_KEY = "warikan-v1";
   const $ = (id) => document.getElementById(id);
+  const MAX_AMOUNT = 100000000;
 
-  let state = load();
+  let store = null;
+  let state = { people: [], expenses: [] };
 
-  function load() {
-    try {
-      const s = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (s && Array.isArray(s.people) && Array.isArray(s.expenses)) return s;
-    } catch (e) { /* 壊れたデータは無視 */ }
-    return { people: [], expenses: [] };
-  }
-  function save() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }
-  function uid() {
-    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  }
   function nameOf(id) {
     const p = state.people.find((x) => x.id === id);
-    return p ? p.name : "（不明）";
+    return p ? p.name : "（削除された参加者）";
   }
   function yen(v) {
     const isInt = Number.isInteger(v);
@@ -45,7 +33,7 @@
       .replace(/[,，]/g, "");
     if (!/^\d+$/.test(s)) return null;
     const n = Number(s);
-    if (!Number.isSafeInteger(n) || n <= 0) return null;
+    if (!Number.isSafeInteger(n) || n <= 0 || n > MAX_AMOUNT) return null;
     return n;
   }
 
@@ -55,11 +43,9 @@
     const name = $("person-name").value.trim();
     if (!name) return showError("person-error", "名前を入力してください。");
     if (state.people.some((p) => p.name === name)) return showError("person-error", "同じ名前の参加者がすでにいます。");
-    state.people.push({ id: uid(), name });
+    store.addPerson(name);
     $("person-name").value = "";
     showError("person-error", "");
-    save();
-    render();
   });
 
   function removePerson(id) {
@@ -67,10 +53,8 @@
       showError("person-error", `${nameOf(id)}さんの支払い記録があるため削除できません。先に履歴から削除してください。`);
       return;
     }
-    state.people = state.people.filter((p) => p.id !== id);
     showError("person-error", "");
-    save();
-    render();
+    store.removePerson(id);
   }
 
   // ---- 支払い ----
@@ -81,30 +65,74 @@
     const amount = parseAmount($("expense-amount").value);
     if (!state.people.some((p) => p.id === payerId)) return showError("expense-error", "先に参加者を追加してください。");
     if (!desc) return showError("expense-error", "何に払ったかを入力してください。");
-    if (amount === null) return showError("expense-error", "金額は1以上の整数（円）で入力してください。");
-    state.expenses.push({ id: uid(), payerId, desc, amount, createdAt: Date.now() });
+    if (amount === null) return showError("expense-error", "金額は1〜1億までの整数（円）で入力してください。");
+    store.addExpense({ payerId, desc, amount });
     $("expense-desc").value = "";
     $("expense-amount").value = "";
     showError("expense-error", "");
-    save();
-    render();
   });
 
   function removeExpense(id) {
     const e = state.expenses.find((x) => x.id === id);
     if (!e) return;
     if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？`)) return;
-    state.expenses = state.expenses.filter((x) => x.id !== id);
-    save();
-    render();
+    store.removeExpense(id);
   }
 
   $("reset").addEventListener("click", () => {
-    if (!confirm("参加者と支払い記録をすべて消去します。よろしいですか？")) return;
-    state = { people: [], expenses: [] };
-    save();
-    render();
+    const msg = store.mode === "shared"
+      ? "参加者と支払い記録をすべて消去します。相手のスマホからも消えます。よろしいですか？"
+      : "参加者と支払い記録をすべて消去します。よろしいですか？";
+    if (!confirm(msg)) return;
+    store.reset();
   });
+
+  // ---- 共有 ----
+  function setupShare() {
+    const card = $("share-card");
+    if (store.mode !== "shared") {
+      $("share-local").hidden = false;
+      $("share-local-text").textContent = store.fallbackError
+        ? "共有サーバーに接続できなかったため、このスマホの中だけに保存しています。通信状況やFirebaseの設定を確認してください。"
+        : "いまはこのスマホの中だけに保存しています。ふたりで共有するには README の「共有の設定手順」を行ってください。";
+      card.hidden = false;
+      return;
+    }
+    $("share-shared").hidden = false;
+    $("share-url").value = store.shareUrl;
+    card.hidden = false;
+
+    $("share-copy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(store.shareUrl);
+      } catch (e) {
+        $("share-url").select();
+        document.execCommand("copy");
+      }
+      $("share-copy").textContent = "コピーしました";
+      setTimeout(() => ($("share-copy").textContent = "リンクをコピー"), 2000);
+    });
+    if (navigator.share) {
+      $("share-send").hidden = false;
+      $("share-send").addEventListener("click", () => {
+        navigator.share({ title: "ふたりの割り勘", text: "割り勘の共有リンクです", url: store.shareUrl }).catch(() => {});
+      });
+    }
+  }
+
+  const STATUS_TEXT = {
+    connecting: "接続中…",
+    online: "同期済み",
+    offline: "オフライン（つながると自動で同期します）",
+    error: "同期エラー（再読み込みしてください）",
+    local: "",
+  };
+  function renderStatus(s) {
+    const e = $("sync-status");
+    e.textContent = STATUS_TEXT[s] || "";
+    e.dataset.status = s;
+    e.hidden = !STATUS_TEXT[s];
+  }
 
   // ---- 描画 ----
   function render() {
@@ -156,6 +184,11 @@
       note.hidden = true;
     }
 
+    const orphans = state.expenses.filter((e) => !people.some((p) => p.id === e.payerId));
+    const on = $("orphan-note");
+    on.hidden = orphans.length === 0;
+    on.textContent = `参加者が削除された支払いが${orphans.length}件あり、計算に含めていません。履歴で確認してください。`;
+
     // 各人の支払額と差額
     const paidList = $("paid-list");
     paidList.replaceChildren();
@@ -195,7 +228,7 @@
     const ex = $("expense-list");
     ex.replaceChildren();
     if (state.expenses.length === 0) ex.append(el("li", "empty", "まだ記録がありません。"));
-    state.expenses.slice().reverse().forEach((e) => {
+    state.expenses.slice().sort((a, b) => b.createdAt - a.createdAt).forEach((e) => {
       const li = el("li");
       const info = el("div", "info");
       const d = new Date(e.createdAt);
@@ -211,5 +244,16 @@
     $("reset").hidden = people.length === 0 && state.expenses.length === 0;
   }
 
+  // ---- 起動 ----
   render();
+  Stores.openStore().then((s) => {
+    store = s;
+    document.body.classList.remove("loading");
+    setupShare();
+    store.onStatus(renderStatus);
+    store.subscribe((st) => {
+      state = st;
+      render();
+    });
+  });
 })();

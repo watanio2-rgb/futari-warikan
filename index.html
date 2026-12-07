@@ -7,10 +7,11 @@
   <title>ふたりの割り勘</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="loading">
   <header class="app-header">
     <h1>ふたりの割り勘</h1>
     <p class="sub">支払いを記録して、かんたん精算</p>
+    <p id="sync-status" class="sync-status" hidden></p>
   </header>
 
   <main>
@@ -57,6 +58,7 @@
         </div>
       </div>
       <p id="remainder-note" class="note" hidden></p>
+      <p id="orphan-note" class="note warn" hidden></p>
       <ul id="paid-list" class="paid-list"></ul>
     </section>
 
@@ -64,6 +66,23 @@
     <section class="card accent">
       <h2>精算方法</h2>
       <ul id="transfer-list" class="transfers"></ul>
+    </section>
+
+    <!-- 共有 -->
+    <section id="share-card" class="card" hidden>
+      <h2>ふたりで共有</h2>
+      <div id="share-shared" hidden>
+        <p class="help">このリンクを相手に送って開いてもらうと、同じデータを見られます。記録はふたりのスマホにすぐ反映されます。</p>
+        <input id="share-url" type="text" readonly aria-label="共有リンク" />
+        <div class="row share-buttons">
+          <button id="share-copy" type="button" class="btn primary">リンクをコピー</button>
+          <button id="share-send" type="button" class="btn ghost" hidden>送る</button>
+        </div>
+        <p class="help small">リンクを知っている人は誰でも見たり書き込んだりできます。ふたり以外には送らないでください。</p>
+      </div>
+      <div id="share-local" hidden>
+        <p id="share-local-text" class="help"></p>
+      </div>
     </section>
 
     <!-- 履歴 -->
@@ -74,7 +93,9 @@
     </section>
   </main>
 
+  <script src="firebase-config.js"></script>
   <script src="calc.js"></script>
+  <script src="store.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
