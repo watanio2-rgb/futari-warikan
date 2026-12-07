@@ -1,0 +1,215 @@
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "warikan-v1";
+  const $ = (id) => document.getElementById(id);
+
+  let state = load();
+
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (s && Array.isArray(s.people) && Array.isArray(s.expenses)) return s;
+    } catch (e) { /* 壊れたデータは無視 */ }
+    return { people: [], expenses: [] };
+  }
+  function save() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+  function nameOf(id) {
+    const p = state.people.find((x) => x.id === id);
+    return p ? p.name : "（不明）";
+  }
+  function yen(v) {
+    const isInt = Number.isInteger(v);
+    return v.toLocaleString("ja-JP", { minimumFractionDigits: 0, maximumFractionDigits: isInt ? 0 : 2 }) + "円";
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function showError(id, msg) {
+    const e = $(id);
+    e.textContent = msg || "";
+    e.hidden = !msg;
+  }
+  // 全角数字・カンマを許容し、正の整数のみ受け付ける
+  function parseAmount(raw) {
+    const s = raw.trim()
+      .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+      .replace(/[,，]/g, "");
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isSafeInteger(n) || n <= 0) return null;
+    return n;
+  }
+
+  // ---- 参加者 ----
+  $("person-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("person-name").value.trim();
+    if (!name) return showError("person-error", "名前を入力してください。");
+    if (state.people.some((p) => p.name === name)) return showError("person-error", "同じ名前の参加者がすでにいます。");
+    state.people.push({ id: uid(), name });
+    $("person-name").value = "";
+    showError("person-error", "");
+    save();
+    render();
+  });
+
+  function removePerson(id) {
+    if (state.expenses.some((e) => e.payerId === id)) {
+      showError("person-error", `${nameOf(id)}さんの支払い記録があるため削除できません。先に履歴から削除してください。`);
+      return;
+    }
+    state.people = state.people.filter((p) => p.id !== id);
+    showError("person-error", "");
+    save();
+    render();
+  }
+
+  // ---- 支払い ----
+  $("expense-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const payerId = $("expense-payer").value;
+    const desc = $("expense-desc").value.trim();
+    const amount = parseAmount($("expense-amount").value);
+    if (!state.people.some((p) => p.id === payerId)) return showError("expense-error", "先に参加者を追加してください。");
+    if (!desc) return showError("expense-error", "何に払ったかを入力してください。");
+    if (amount === null) return showError("expense-error", "金額は1以上の整数（円）で入力してください。");
+    state.expenses.push({ id: uid(), payerId, desc, amount, createdAt: Date.now() });
+    $("expense-desc").value = "";
+    $("expense-amount").value = "";
+    showError("expense-error", "");
+    save();
+    render();
+  });
+
+  function removeExpense(id) {
+    const e = state.expenses.find((x) => x.id === id);
+    if (!e) return;
+    if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？`)) return;
+    state.expenses = state.expenses.filter((x) => x.id !== id);
+    save();
+    render();
+  }
+
+  $("reset").addEventListener("click", () => {
+    if (!confirm("参加者と支払い記録をすべて消去します。よろしいですか？")) return;
+    state = { people: [], expenses: [] };
+    save();
+    render();
+  });
+
+  // ---- 描画 ----
+  function render() {
+    const people = state.people;
+
+    // 参加者
+    const pl = $("person-list");
+    pl.replaceChildren();
+    if (people.length === 0) pl.append(el("li", "empty", "まだ参加者がいません。"));
+    people.forEach((p) => {
+      const li = el("li", "chip");
+      li.append(el("span", null, p.name));
+      const b = el("button", "icon-btn", "×");
+      b.type = "button";
+      b.setAttribute("aria-label", `${p.name}を削除`);
+      b.addEventListener("click", () => removePerson(p.id));
+      li.append(b);
+      pl.append(li);
+    });
+
+    // 支払者セレクト（選択状態を保持）
+    const sel = $("expense-payer");
+    const prev = sel.value;
+    sel.replaceChildren();
+    if (people.length === 0) {
+      const o = el("option", null, "参加者を追加してください");
+      o.value = "";
+      sel.append(o);
+    }
+    people.forEach((p) => {
+      const o = el("option", null, p.name);
+      o.value = p.id;
+      sel.append(o);
+    });
+    if (people.some((p) => p.id === prev)) sel.value = prev;
+    sel.disabled = people.length === 0;
+    document.querySelector("#expense-form button").disabled = people.length === 0;
+
+    // 計算
+    const r = Calc.settle(people.map((p) => p.id), state.expenses);
+    $("total").textContent = yen(r.total);
+    $("per-person").textContent = people.length ? yen(r.perPerson) : "—";
+
+    const note = $("remainder-note");
+    if (people.length && !r.divisible) {
+      note.textContent = `合計 ${yen(r.total)} は ${people.length}人で割り切れません（端数 ${r.remainder}円）。表示は入力額をそのまま割った値です。1円未満の扱いはおふたりで決めてください。`;
+      note.hidden = false;
+    } else {
+      note.hidden = true;
+    }
+
+    // 各人の支払額と差額
+    const paidList = $("paid-list");
+    paidList.replaceChildren();
+    people.forEach((p) => {
+      const li = el("li");
+      li.append(el("span", null, `${p.name} が支払った額`));
+      const right = el("span", "num", yen(r.paid[p.id]));
+      const b = r.balances[p.id];
+      if (b !== 0) {
+        right.append(document.createTextNode(" "));
+        right.append(el("span", b > 0 ? "diff-plus" : "diff-minus", b > 0 ? `(+${yen(b)})` : `(−${yen(-b)})`));
+      }
+      li.append(right);
+      paidList.append(li);
+    });
+
+    // 精算
+    const tl = $("transfer-list");
+    tl.replaceChildren();
+    if (people.length < 2) {
+      tl.append(el("li", "empty", "参加者を2人以上追加すると表示されます。"));
+    } else if (state.expenses.length === 0) {
+      tl.append(el("li", "empty", "支払いを記録すると表示されます。"));
+    } else if (r.transfers.length === 0) {
+      tl.append(el("li", "empty", "精算は不要です（負担額がぴったり同じです）。"));
+    } else {
+      r.transfers.forEach((t) => {
+        const li = el("li");
+        const who = el("span");
+        who.append(el("span", "who", nameOf(t.from)), el("span", "arrow", "→"), el("span", "who", nameOf(t.to)));
+        li.append(who, el("span", "amount", yen(t.amount)));
+        tl.append(li);
+      });
+    }
+
+    // 履歴（新しい順）
+    const ex = $("expense-list");
+    ex.replaceChildren();
+    if (state.expenses.length === 0) ex.append(el("li", "empty", "まだ記録がありません。"));
+    state.expenses.slice().reverse().forEach((e) => {
+      const li = el("li");
+      const info = el("div", "info");
+      const d = new Date(e.createdAt);
+      info.append(el("span", "desc", e.desc), el("span", "meta", `${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}`));
+      const b = el("button", "icon-btn", "×");
+      b.type = "button";
+      b.setAttribute("aria-label", `${e.desc}を削除`);
+      b.addEventListener("click", () => removeExpense(e.id));
+      li.append(info, el("span", "num", yen(e.amount)), b);
+      ex.append(li);
+    });
+
+    $("reset").hidden = people.length === 0 && state.expenses.length === 0;
+  }
+
+  render();
+})();
