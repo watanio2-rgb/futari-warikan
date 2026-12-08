@@ -23,6 +23,7 @@
     const d = { payerId: e.payerId, desc: e.desc, amount: e.amount, createdAt };
     if (e.category) d.category = e.category;
     if (e.updatedAt) d.updatedAt = e.updatedAt;
+    if (e.date) d.date = e.date;
     return d;
   }
   function readLocal() {
@@ -64,7 +65,7 @@
       async updateExpense(id, e) {
         const x = state.expenses.find((y) => y.id === id);
         if (!x) return;
-        Object.assign(x, { payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, updatedAt: Date.now() });
+        Object.assign(x, { payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, date: e.date, updatedAt: Date.now() });
         commit();
       },
       async removeExpense(id) {
@@ -171,7 +172,7 @@
       // updateDoc は記録が無ければ失敗する（相手が削除した記録を復活させない）
       async updateExpense(id, e) {
         write(fs.updateDoc(fs.doc(expensesCol, id), {
-          payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, updatedAt: Date.now(),
+          payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, date: e.date, updatedAt: Date.now(),
         }));
       },
       async removeExpense(id) { write(fs.deleteDoc(fs.doc(expensesCol, id))); },

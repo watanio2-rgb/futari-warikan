@@ -40,7 +40,7 @@ service cloud.firestore {
     return id.matches('^[A-Za-z0-9]{24}$');
   }
   function validExpense(d) {
-    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt'])
+    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt', 'date'])
       && d.payerId is string
       && d.desc is string
       && d.desc.size() > 0
@@ -50,6 +50,8 @@ service cloud.firestore {
       && d.amount <= 100000000
       && d.createdAt is int
       && (!('updatedAt' in d) || d.updatedAt is int)
+      // 支払日は任意（以前の記録には無い）。ある場合は YYYY-MM-DD
+      && (!('date' in d) || (d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
       // 項目は任意（以前の記録には無い）。ある場合は決められた一覧のどれか
       && (!('category' in d)
           || d.category in ['食費', '日用品', '外食', '家賃', '光熱費', '通信費', '交通費', '娯楽', 'その他']);

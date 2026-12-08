@@ -1,5 +1,6 @@
 const assert = require("assert");
-const { settle, byCategory, CATEGORIES } = require("../calc.js");
+process.env.TZ = "Asia/Tokyo";
+const { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, CATEGORIES } = require("../calc.js");
 
 // 2人・割り切れる
 let r = settle(["a", "b"], [{ payerId: "a", amount: 3000 }, { payerId: "b", amount: 1000 }]);
@@ -57,5 +58,35 @@ c = byCategory(["a"], [{ payerId: "a", amount: 100, category: "その他" }, { p
 assert.deepStrictEqual(c.map((r) => r.category), ["食費", "その他"]);
 assert.deepStrictEqual(byCategory(["a"], []), []);
 assert.strictEqual(CATEGORIES.length, 9);
+
+// 支払日と月
+assert.strictEqual(isValidDate("2026-12-08"), true);
+assert.strictEqual(isValidDate("2026-02-30"), false);
+assert.strictEqual(isValidDate("2026-1-5"), false);
+assert.strictEqual(isValidDate(undefined), false);
+// 支払日があればそれを使う
+assert.strictEqual(dateOf({ date: "2026-11-30", createdAt: Date.UTC(2026, 11, 8) }), "2026-11-30");
+// 支払日が無ければ記録日（日本時間）。UTC 12/31 15:00 = 日本時間 1/1 0:00
+assert.strictEqual(dateOf({ createdAt: Date.UTC(2026, 11, 31, 15, 0) }), "2027-01-01");
+assert.strictEqual(monthOf({ createdAt: Date.UTC(2026, 11, 31, 14, 59) }), "2026-12");
+
+const mex = [
+  { payerId: "a", amount: 1000, date: "2026-11-03" },
+  { payerId: "b", amount: 2500, date: "2026-12-01" },
+  { payerId: "a", amount: 500, date: "2026-12-20" },
+  { payerId: "b", amount: 300, createdAt: Date.UTC(2026, 9, 10) }, // 支払日なし → 10月
+  { payerId: "zzz", amount: 9999, date: "2026-12-05" },           // 参加者でない → 対象外
+];
+const months = byMonth(["a", "b"], mex);
+assert.deepStrictEqual(months, [
+  { month: "2026-12", total: 3000, count: 2 },
+  { month: "2026-11", total: 1000, count: 1 },
+  { month: "2026-10", total: 300, count: 1 },
+]);
+// 月別の合計は全体の合計と一致する
+assert.strictEqual(months.reduce((s, m) => s + m.total, 0), settle(["a", "b"], mex).total);
+// 月で絞った精算
+const dec = mex.filter((e) => monthOf(e) === "2026-12");
+assert.deepStrictEqual(settle(["a", "b"], dec).transfers, [{ from: "a", to: "b", amount: 1000 }]);
 
 console.log("all tests passed");

@@ -112,6 +112,39 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await add(A, 'たろう', '電気代', '3001');
   await wait(B, '#total', '4,001円');
 
+  // ---- 月ごとの集計 ----
+  // 先月の日付で記録 → 月別に出る
+  await B.selectOption('#expense-payer', { label: 'りお' });
+  await B.selectOption('#expense-category', '食費');
+  await B.fill('#expense-desc', '先月の買い物');
+  await B.fill('#expense-amount', '800');
+  await B.fill('#expense-date', '2026-11-15');
+  await B.click('#expense-submit');
+  await wait(A, '#total', '4,801円');
+  await wait(A, '#month-list', '2026年11月');
+  const monthRows = await A.$$eval('#month-list li', (ls) => ls.map((l) => l.querySelector('.cat-name').textContent + ':' + l.querySelector('.num').textContent));
+  console.log('months:', monthRows);
+  if (!monthRows.includes('2026年11月:800円')) throw new Error('month row missing');
+  // 月をタップすると、その月だけの集計・精算・履歴になる
+  await A.click('#month-list li:has-text("2026年11月") .month-btn');
+  if ((await A.inputValue('#period')) !== '2026-11') throw new Error('period not selected');
+  const nov = { total: await A.textContent('#total'), transfer: await A.textContent('#transfer-list'), title: await A.textContent('#transfer-title'), hist: await A.$$eval('#expense-list li', (ls) => ls.length) };
+  console.log('Nov view:', nov);
+  if (nov.total !== '800円' || nov.hist !== 1 || !nov.title.includes('2026年11月分') || !nov.transfer.includes('たろう→りお400円')) throw new Error('month view mismatch');
+  // 期間を戻す
+  await A.selectOption('#period', 'all');
+  if ((await A.textContent('#total')) !== '4,801円') throw new Error('all view mismatch');
+  // 編集で日付を変えると月が移る
+  await A.click('#expense-list li:has-text("先月の買い物") .text-btn');
+  if ((await A.inputValue('#expense-date')) !== '2026-11-15') throw new Error('date not prefilled');
+  await A.fill('#expense-date', '2026-10-01');
+  await A.click('#expense-submit');
+  await wait(B, '#month-list', '2026年10月');
+  if ((await B.textContent('#month-list')).includes('2026年11月')) throw new Error('month did not move');
+  // 片付け
+  await B.click('#expense-list li:has-text("先月の買い物") .icon-btn');
+  await wait(A, '#total', '4,001円');
+
   // ルール確認：不正な金額は拒否される
   const rejected = await A.evaluate(async () => {
     const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
@@ -137,6 +170,9 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
     try { await fs.updateDoc(tref, { amount: 3001, updatedAt: 5 }); r.push('valid update ok'); } catch (e) { r.push('valid update REJECTED ' + e.code); }
     // 存在しない記録の更新は失敗する（復活しない）
     try { await fs.updateDoc(fs.doc(db, 'rooms', room, 'expenses', 'nonexistent'), { amount: 1, updatedAt: 1 }); r.push('update missing ACCEPTED'); } catch (e) { r.push('update missing ' + e.code); }
+
+    // 支払日の形式
+    try { await fs.setDoc(fs.doc(db, 'rooms', room, 'expenses', 'baddate'), { payerId: 'x', desc: 'x', amount: 1, createdAt: 1, date: '2026/11/15' }); r.push('bad date ACCEPTED'); } catch (e) { r.push('bad date ' + e.code); }
 
     // 以前のアプリ（項目なし）からの書き込みは受け付ける
     try { await fs.setDoc(fs.doc(db, 'rooms', room, 'expenses', 'oldapp'), { payerId: 'x', desc: 'x', amount: 5, createdAt: 1 }); await fs.deleteDoc(fs.doc(db, 'rooms', room, 'expenses', 'oldapp')); r.push('old-app ok'); } catch (e) { r.push('old-app REJECTED ' + e.code); }
