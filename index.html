@@ -44,6 +44,9 @@
         <label>いくら（円）
           <input id="expense-amount" type="text" inputmode="numeric" placeholder="例：3000" required />
         </label>
+        <label>日付
+          <input id="expense-date" type="date" required />
+        </label>
         <button id="expense-submit" type="submit" class="btn primary block">記録する</button>
         <button id="expense-cancel" type="button" class="btn ghost block" hidden>キャンセル</button>
       </form>
@@ -51,8 +54,14 @@
     </section>
 
     <!-- 集計 -->
+    <!-- 表示する期間 -->
+    <section id="period-card" class="card period">
+      <label for="period">表示する期間</label>
+      <select id="period"></select>
+    </section>
+
     <section class="card">
-      <h2>集計</h2>
+      <h2 id="summary-title">集計</h2>
       <div class="stats">
         <div class="stat">
           <span class="stat-label">合計</span>
@@ -77,8 +86,15 @@
 
     <!-- 精算 -->
     <section class="card accent">
-      <h2>精算方法</h2>
+      <h2 id="transfer-title">精算方法</h2>
       <ul id="transfer-list" class="transfers"></ul>
+    </section>
+
+    <!-- 月別 -->
+    <section class="card">
+      <h2>月別</h2>
+      <ul id="month-list" class="months"></ul>
+      <p class="help small">月をタップすると、その月だけを表示します。</p>
     </section>
 
     <!-- 共有 -->
@@ -100,7 +116,7 @@
 
     <!-- 履歴 -->
     <section class="card">
-      <h2>支払い履歴</h2>
+      <h2 id="history-title">支払い履歴</h2>
       <ul id="expense-list" class="expenses"></ul>
       <button id="reset" type="button" class="btn ghost danger block">すべてのデータを消去</button>
     </section>

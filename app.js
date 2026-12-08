@@ -7,6 +7,17 @@
   let store = null;
   let state = { people: [], expenses: [] };
   let editingId = null; // 編集中の支払いのID（null なら新規記録）
+  let period = "all"; // 表示する期間："all" または "YYYY-MM"（この端末だけの表示設定）
+
+  function today() { return Calc.toDateString(new Date()); }
+  function monthLabel(m) {
+    const [y, mo] = m.split("-");
+    return `${y}年${Number(mo)}月`;
+  }
+  function shortDate(s) {
+    const [y, m, d] = s.split("-").map(Number);
+    return y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
+  }
 
   function nameOf(id) {
     const p = state.people.find((x) => x.id === id);
@@ -65,19 +76,21 @@
     const category = $("expense-category").value;
     const desc = $("expense-desc").value.trim();
     const amount = parseAmount($("expense-amount").value);
+    const date = $("expense-date").value;
     if (!state.people.some((p) => p.id === payerId)) return showError("expense-error", "先に参加者を追加してください。");
     if (!Calc.CATEGORIES.includes(category)) return showError("expense-error", "項目を選んでください。");
     if (!desc) return showError("expense-error", "何に払ったかを入力してください。");
     if (amount === null) return showError("expense-error", "金額は1〜1億までの整数（円）で入力してください。");
+    if (!Calc.isValidDate(date)) return showError("expense-error", "日付を選んでください。");
     if (editingId) {
       if (!state.expenses.some((x) => x.id === editingId)) {
         endEdit();
         return showError("expense-error", "この支払いは削除されたため、更新できませんでした。");
       }
-      store.updateExpense(editingId, { payerId, category, desc, amount });
+      store.updateExpense(editingId, { payerId, category, desc, amount, date });
       endEdit();
     } else {
-      store.addExpense({ payerId, category, desc, amount });
+      store.addExpense({ payerId, category, desc, amount, date });
       $("expense-desc").value = "";
       $("expense-amount").value = "";
     }
@@ -93,6 +106,8 @@
     $("expense-category").value = Calc.CATEGORIES.includes(e.category) ? e.category : "";
     $("expense-desc").value = e.desc;
     $("expense-amount").value = String(e.amount);
+    // 支払日の無い以前の記録は、履歴に出している記録日を入れておく
+    $("expense-date").value = Calc.dateOf(e);
     showError("expense-error", "");
     render();
     $("expense-card").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -102,6 +117,7 @@
     editingId = null;
     $("expense-desc").value = "";
     $("expense-amount").value = "";
+    $("expense-date").value = today();
     render();
   }
 
@@ -216,6 +232,7 @@
       editingId = null;
       $("expense-desc").value = "";
       $("expense-amount").value = "";
+      $("expense-date").value = today();
       showError("expense-error", "編集中の支払いが削除されたため、編集を終了しました。");
     }
     const editing = !!editingId;
@@ -224,8 +241,32 @@
     $("expense-submit").textContent = editing ? "更新する" : "記録する";
     $("expense-cancel").hidden = !editing;
 
+    // 期間
+    const ids = people.map((p) => p.id);
+    const months = Calc.byMonth(ids, state.expenses);
+    const monthSet = new Set(months.map((m) => m.month));
+    monthSet.add(today().slice(0, 7));
+    if (period !== "all") monthSet.add(period);
+    const ps = $("period");
+    ps.replaceChildren();
+    const allOpt = el("option", null, "すべての期間");
+    allOpt.value = "all";
+    ps.append(allOpt);
+    Array.from(monthSet).sort().reverse().forEach((m) => {
+      const o = el("option", null, monthLabel(m));
+      o.value = m;
+      ps.append(o);
+    });
+    ps.value = period;
+    const isMonth = period !== "all";
+    const expenses = isMonth ? state.expenses.filter((e) => Calc.monthOf(e) === period) : state.expenses;
+    const suffix = isMonth ? `（${monthLabel(period)}）` : "";
+    $("summary-title").textContent = "集計" + suffix;
+    $("transfer-title").textContent = isMonth ? `精算方法（${monthLabel(period)}分）` : "精算方法";
+    $("history-title").textContent = "支払い履歴" + suffix;
+
     // 計算
-    const r = Calc.settle(people.map((p) => p.id), state.expenses);
+    const r = Calc.settle(ids, expenses);
     $("total").textContent = yen(r.total);
     $("per-person").textContent = people.length ? yen(r.perPerson) : "—";
 
@@ -237,7 +278,7 @@
       note.hidden = true;
     }
 
-    const orphans = state.expenses.filter((e) => !people.some((p) => p.id === e.payerId));
+    const orphans = expenses.filter((e) => !people.some((p) => p.id === e.payerId));
     const on = $("orphan-note");
     on.hidden = orphans.length === 0;
     on.textContent = `参加者が削除された支払いが${orphans.length}件あり、計算に含めていません。履歴で確認してください。`;
@@ -261,7 +302,7 @@
     // 項目別
     const cl = $("category-list");
     cl.replaceChildren();
-    const cats = Calc.byCategory(people.map((p) => p.id), state.expenses);
+    const cats = Calc.byCategory(ids, expenses);
     if (cats.length === 0) cl.append(el("li", "empty", "支払いを記録すると表示されます。"));
     cats.forEach((c) => {
       const li = el("li");
@@ -287,8 +328,8 @@
     tl.replaceChildren();
     if (people.length < 2) {
       tl.append(el("li", "empty", "参加者を2人以上追加すると表示されます。"));
-    } else if (state.expenses.length === 0) {
-      tl.append(el("li", "empty", "支払いを記録すると表示されます。"));
+    } else if (expenses.length === 0) {
+      tl.append(el("li", "empty", isMonth ? "この月の支払いはありません。" : "支払いを記録すると表示されます。"));
     } else if (r.transfers.length === 0) {
       tl.append(el("li", "empty", "精算は不要です（負担額がぴったり同じです）。"));
     } else {
@@ -301,17 +342,45 @@
       });
     }
 
-    // 履歴（新しい順）
+    // 月別
+    const ml = $("month-list");
+    ml.replaceChildren();
+    if (months.length === 0) ml.append(el("li", "empty", "支払いを記録すると表示されます。"));
+    const maxTotal = Math.max(1, ...months.map((m) => m.total));
+    months.forEach((m) => {
+      const li = el("li", m.month === period ? "selected" : null);
+      const btn = el("button", "month-btn");
+      btn.type = "button";
+      btn.setAttribute("aria-label", `${monthLabel(m.month)}を表示`);
+      const head = el("div", "cat-head");
+      head.append(el("span", "cat-name", monthLabel(m.month)), el("span", "cat-count", `${m.count}件`), el("span", "num", yen(m.total)));
+      const bar = el("div", "cat-bar");
+      const fill = el("div", "cat-fill");
+      fill.style.width = (m.total / maxTotal) * 100 + "%";
+      bar.append(fill);
+      btn.append(head, bar);
+      btn.addEventListener("click", () => {
+        period = m.month;
+        render();
+        $("period-card").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      li.append(btn);
+      ml.append(li);
+    });
+
+    // 履歴（支払日の新しい順）
     const ex = $("expense-list");
     ex.replaceChildren();
-    if (state.expenses.length === 0) ex.append(el("li", "empty", "まだ記録がありません。"));
-    state.expenses.slice().sort((a, b) => b.createdAt - a.createdAt).forEach((e) => {
+    if (expenses.length === 0) ex.append(el("li", "empty", isMonth ? "この月の記録はありません。" : "まだ記録がありません。"));
+    expenses.slice().sort((a, b) => {
+      const da = Calc.dateOf(a), db = Calc.dateOf(b);
+      return da === db ? b.createdAt - a.createdAt : (da < db ? 1 : -1);
+    }).forEach((e) => {
       const li = el("li", e.id === editingId ? "is-editing" : null);
       const info = el("div", "info");
-      const d = new Date(e.createdAt);
       const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
       const meta = el("span", "meta");
-      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}${e.updatedAt ? " ・ 編集済み" : ""}`));
+      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${shortDate(Calc.dateOf(e))}${e.updatedAt ? " ・ 編集済み" : ""}`));
       info.append(el("span", "desc", e.desc), meta);
       const eb = el("button", "text-btn", "編集");
       eb.type = "button";
@@ -328,7 +397,13 @@
     $("reset").hidden = people.length === 0 && state.expenses.length === 0;
   }
 
+  $("period").addEventListener("change", (ev) => {
+    period = ev.target.value;
+    render();
+  });
+
   // ---- 起動 ----
+  $("expense-date").value = today();
   Calc.CATEGORIES.forEach((c) => {
     const o = el("option", null, c);
     o.value = c;

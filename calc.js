@@ -74,7 +74,41 @@
     return Array.from(map.values()).sort((a, b) => b.amount - a.amount || order(a.category) - order(b.category));
   }
 
-  const api = { settle, byCategory, CATEGORIES, UNCATEGORIZED };
+  // ---- 支払日と月 ----
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function toDateString(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+  function isValidDate(s) {
+    if (typeof s !== "string" || !DATE_RE.test(s)) return false;
+    const [y, m, d] = s.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+  /** 支払日（YYYY-MM-DD）。支払日の無い以前の記録は、画面に出している記録日をそのまま使う */
+  function dateOf(e) {
+    return isValidDate(e.date) ? e.date : toDateString(new Date(e.createdAt));
+  }
+  function monthOf(e) { return dateOf(e).slice(0, 7); }
+
+  /**
+   * 月ごとの合計。参加者の支払いだけを対象にする（settle と同じ）。
+   * @returns {{month:string, total:number, count:number}[]} 新しい月が先
+   */
+  function byMonth(people, expenses) {
+    const ids = new Set(people);
+    const map = new Map();
+    expenses.forEach((e) => {
+      if (!ids.has(e.payerId)) return;
+      const m = monthOf(e);
+      const row = map.get(m) || { month: m, total: 0, count: 0 };
+      row.total += e.amount;
+      row.count += 1;
+      map.set(m, row);
+    });
+    return Array.from(map.values()).sort((a, b) => (a.month < b.month ? 1 : -1));
+  }
+
+  const api = { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, toDateString, CATEGORIES, UNCATEGORIZED };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.Calc = api;
 })(this);
