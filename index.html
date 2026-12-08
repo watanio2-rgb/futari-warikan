@@ -27,8 +27,8 @@
     </section>
 
     <!-- 支払いの記録 -->
-    <section class="card">
-      <h2>支払いを記録</h2>
+    <section id="expense-card" class="card">
+      <h2 id="expense-title">支払いを記録</h2>
       <form id="expense-form" class="stack" autocomplete="off" novalidate>
         <label>誰が
           <select id="expense-payer" required></select>
@@ -44,7 +44,8 @@
         <label>いくら（円）
           <input id="expense-amount" type="text" inputmode="numeric" placeholder="例：3000" required />
         </label>
-        <button type="submit" class="btn primary block">記録する</button>
+        <button id="expense-submit" type="submit" class="btn primary block">記録する</button>
+        <button id="expense-cancel" type="button" class="btn ghost block" hidden>キャンセル</button>
       </form>
       <p id="expense-error" class="error" hidden></p>
     </section>

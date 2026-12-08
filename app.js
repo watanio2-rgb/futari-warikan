@@ -6,6 +6,7 @@
 
   let store = null;
   let state = { people: [], expenses: [] };
+  let editingId = null; // 編集中の支払いのID（null なら新規記録）
 
   function nameOf(id) {
     const p = state.people.find((x) => x.id === id);
@@ -68,16 +69,52 @@
     if (!Calc.CATEGORIES.includes(category)) return showError("expense-error", "項目を選んでください。");
     if (!desc) return showError("expense-error", "何に払ったかを入力してください。");
     if (amount === null) return showError("expense-error", "金額は1〜1億までの整数（円）で入力してください。");
-    store.addExpense({ payerId, category, desc, amount });
+    if (editingId) {
+      if (!state.expenses.some((x) => x.id === editingId)) {
+        endEdit();
+        return showError("expense-error", "この支払いは削除されたため、更新できませんでした。");
+      }
+      store.updateExpense(editingId, { payerId, category, desc, amount });
+      endEdit();
+    } else {
+      store.addExpense({ payerId, category, desc, amount });
+      $("expense-desc").value = "";
+      $("expense-amount").value = "";
+    }
+    showError("expense-error", "");
+  });
+
+  function startEdit(id) {
+    const e = state.expenses.find((x) => x.id === id);
+    if (!e) return;
+    editingId = id;
+    $("expense-payer").value = e.payerId;
+    // 項目が無い（以前の記録）・一覧に無い場合は空欄のまま。選んでもらう
+    $("expense-category").value = Calc.CATEGORIES.includes(e.category) ? e.category : "";
+    $("expense-desc").value = e.desc;
+    $("expense-amount").value = String(e.amount);
+    showError("expense-error", "");
+    render();
+    $("expense-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function endEdit() {
+    editingId = null;
     $("expense-desc").value = "";
     $("expense-amount").value = "";
+    render();
+  }
+
+  $("expense-cancel").addEventListener("click", () => {
     showError("expense-error", "");
+    endEdit();
   });
 
   function removeExpense(id) {
     const e = state.expenses.find((x) => x.id === id);
     if (!e) return;
     if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？`)) return;
+    if (editingId === id) endEdit();
     store.removeExpense(id);
   }
 
@@ -171,7 +208,21 @@
     });
     if (people.some((p) => p.id === prev)) sel.value = prev;
     sel.disabled = people.length === 0;
-    document.querySelector("#expense-form button").disabled = people.length === 0;
+    $("expense-submit").disabled = people.length === 0;
+
+    // 編集モード
+    if (editingId && !state.expenses.some((x) => x.id === editingId)) {
+      // 相手のスマホで削除された
+      editingId = null;
+      $("expense-desc").value = "";
+      $("expense-amount").value = "";
+      showError("expense-error", "編集中の支払いが削除されたため、編集を終了しました。");
+    }
+    const editing = !!editingId;
+    $("expense-card").classList.toggle("editing", editing);
+    $("expense-title").textContent = editing ? "支払いを編集" : "支払いを記録";
+    $("expense-submit").textContent = editing ? "更新する" : "記録する";
+    $("expense-cancel").hidden = !editing;
 
     // 計算
     const r = Calc.settle(people.map((p) => p.id), state.expenses);
@@ -255,18 +306,22 @@
     ex.replaceChildren();
     if (state.expenses.length === 0) ex.append(el("li", "empty", "まだ記録がありません。"));
     state.expenses.slice().sort((a, b) => b.createdAt - a.createdAt).forEach((e) => {
-      const li = el("li");
+      const li = el("li", e.id === editingId ? "is-editing" : null);
       const info = el("div", "info");
       const d = new Date(e.createdAt);
       const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
       const meta = el("span", "meta");
-      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}`));
+      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}${e.updatedAt ? " ・ 編集済み" : ""}`));
       info.append(el("span", "desc", e.desc), meta);
+      const eb = el("button", "text-btn", "編集");
+      eb.type = "button";
+      eb.setAttribute("aria-label", `${e.desc}を編集`);
+      eb.addEventListener("click", () => startEdit(e.id));
       const b = el("button", "icon-btn", "×");
       b.type = "button";
       b.setAttribute("aria-label", `${e.desc}を削除`);
       b.addEventListener("click", () => removeExpense(e.id));
-      li.append(info, el("span", "num", yen(e.amount)), b);
+      li.append(info, el("span", "num", yen(e.amount)), eb, b);
       ex.append(li);
     });
 

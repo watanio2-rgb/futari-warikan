@@ -139,3 +139,11 @@ body.loading main { opacity: .5; pointer-events: none; }
 .cat-fill { height: 100%; background: var(--primary); border-radius: 999px; }
 .cat-fill.none { background: #b8c2bf; }
 .tag { display: inline-block; font-size: .75rem; background: var(--accent-bg); color: var(--primary); border-radius: 6px; padding: 0 6px; margin-right: 6px; }
+
+/* 編集 */
+.text-btn { border: 1px solid var(--line); background: #fff; color: var(--primary); font-size: .8rem; font-weight: 600; border-radius: 8px; padding: 6px 10px; min-height: 36px; cursor: pointer; }
+.text-btn:active { background: var(--accent-bg); }
+#expense-card.editing { outline: 2px solid var(--primary); }
+.expenses li.is-editing { background: var(--accent-bg); border-radius: 8px; padding-left: 8px; padding-right: 4px; }
+#expense-cancel { margin-top: -4px; }
+.sync-status[hidden] { display: none; }

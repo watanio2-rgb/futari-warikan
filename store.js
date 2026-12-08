@@ -22,6 +22,7 @@
   function expenseDoc(e, createdAt) {
     const d = { payerId: e.payerId, desc: e.desc, amount: e.amount, createdAt };
     if (e.category) d.category = e.category;
+    if (e.updatedAt) d.updatedAt = e.updatedAt;
     return d;
   }
   function readLocal() {
@@ -58,6 +59,12 @@
       },
       async addExpense(e) {
         state.expenses.push({ id: uid(), ...e, createdAt: Date.now() });
+        commit();
+      },
+      async updateExpense(id, e) {
+        const x = state.expenses.find((y) => y.id === id);
+        if (!x) return;
+        Object.assign(x, { payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, updatedAt: Date.now() });
         commit();
       },
       async removeExpense(id) {
@@ -160,6 +167,12 @@
       async removePerson(id) { write(fs.deleteDoc(fs.doc(peopleCol, id))); },
       async addExpense(e) {
         write(fs.setDoc(fs.doc(expensesCol, uid()), expenseDoc(e, Date.now())));
+      },
+      // updateDoc は記録が無ければ失敗する（相手が削除した記録を復活させない）
+      async updateExpense(id, e) {
+        write(fs.updateDoc(fs.doc(expensesCol, id), {
+          payerId: e.payerId, category: e.category, desc: e.desc, amount: e.amount, updatedAt: Date.now(),
+        }));
       },
       async removeExpense(id) { write(fs.deleteDoc(fs.doc(expensesCol, id))); },
       async reset() {
