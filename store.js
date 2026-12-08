@@ -308,8 +308,13 @@
       // ふたりが同時に開いても同じ月が二重に追加されない（食い違えば Firestore がやり直す）。
       // 通信できないときは何もしない（次に開いたときに追加される）。
       async runRecurring(today) {
-        const candidates = state.templates.filter((t) =>
+        const due = () => state.templates.filter((t) =>
           state.people.some((p) => p.id === t.payerId) && Calc.dueOccurrences(t, today).length);
+        if (!due().length) return 0;
+        // ふたりが同時に開いたときにぶつかりにくくするため、少し待ってから始める。
+        // その間に相手の追加が届いていれば、何もしない
+        await new Promise((r) => setTimeout(r, Math.random() * 800));
+        const candidates = due();
         if (!candidates.length) return 0;
         // 相手の端末が同じ月を先に追加した場合（already-exists）は、読み直してやり直す
         for (let attempt = 1; ; attempt++) {
