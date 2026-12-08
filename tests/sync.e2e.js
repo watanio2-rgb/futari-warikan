@@ -22,6 +22,14 @@ async function phone(b, mutateConfig = true) {
   const p = await ctx.newPage();
   p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error') p.errs.push(m.text()); });
+  // 失敗した通信は中身も残す（ブラウザのログだけでは原因がわからないため）
+  p.http = [];
+  p.on('response', async (res) => {
+    if (res.status() < 400) return;
+    let body = '';
+    try { body = (await res.text()).replace(/\s+/g, ' ').slice(0, 300); } catch (e) { /* 読めない */ }
+    p.http.push(`${res.status()} ${res.request().method()} ${res.url().replace(/\?.*/, '').slice(-60)} :: ${body}`);
+  });
   p.on('dialog', (d) => d.accept());
   return p;
 }
@@ -405,7 +413,7 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   // 409 (Conflict) は、ふたりが同時に固定費を追加しようとしたときに Firestore のトランザクションが
   // 食い違いを検知した印（自動でやり直され、記録は二重にならない）。ブラウザの通信ログなので除外する
   const realErrs = (errs, allowPermission) => errs.filter((e) => !/409 \(Conflict\)/.test(e) && !(allowPermission && /permission/i.test(e)));
-  if (realErrs(A.errs, true).length || realErrs(B.errs).length || C.errs.length) { console.log('PAGE ERRORS', JSON.stringify({ A: A.errs, B: B.errs, C: C.errs }).slice(0, 3000)); throw new Error('page errors'); }
+  if (realErrs(A.errs, true).length || realErrs(B.errs).length || C.errs.length) { console.log('PAGE ERRORS', JSON.stringify({ A: A.errs, B: B.errs, C: C.errs }).slice(0, 3000)); console.log('HTTP A', A.http); console.log('HTTP B', B.http); throw new Error('page errors'); }
   console.log('sync e2e passed');
   console.log('errors A:', A.errs.filter(e=>!/permission/i.test(e)), 'B:', B.errs, 'C:', C.errs);
   await b.close(); srv.close();
