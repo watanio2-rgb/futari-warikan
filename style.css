@@ -156,3 +156,14 @@ body.loading main { opacity: .5; pointer-events: none; }
 .month-btn:active { background: var(--bg); }
 .months li.selected .month-btn { background: var(--accent-bg); }
 input[type="date"] { -webkit-appearance: none; appearance: none; display: block; }
+
+/* 精算済み */
+.settle-btn { margin-top: 12px; }
+.card.accent .help.small { margin-top: 10px; }
+.tag.settled { background: #e9ecef; color: var(--muted); }
+.expenses li.is-settled .desc, .expenses li.is-settled .num { color: var(--muted); }
+.settlements li { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.settlements li:last-child { border-bottom: none; }
+.settlements .info { flex: 1; min-width: 0; }
+.settlements .desc { display: block; font-weight: 600; }
+.settlements .meta { display: block; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }

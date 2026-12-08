@@ -24,14 +24,25 @@
     if (e.category) d.category = e.category;
     if (e.updatedAt) d.updatedAt = e.updatedAt;
     if (e.date) d.date = e.date;
+    if (e.settlementId) d.settlementId = e.settlementId;
     return d;
+  }
+  function settlementDoc(s, createdAt) {
+    return {
+      createdAt, label: s.label, total: s.total, count: s.count,
+      // 名前も残しておく（あとで参加者名が変わっても、その時の記録として読めるように）
+      transfers: s.transfers.map((t) => ({ from: t.from, to: t.to, amount: t.amount, fromName: t.fromName, toName: t.toName })),
+    };
   }
   function readLocal() {
     try {
       const s = JSON.parse(localStorage.getItem(LOCAL_KEY));
-      if (s && Array.isArray(s.people) && Array.isArray(s.expenses)) return s;
+      if (s && Array.isArray(s.people) && Array.isArray(s.expenses)) {
+        if (!Array.isArray(s.settlements)) s.settlements = [];
+        return s;
+      }
     } catch (e) { /* 壊れたデータは無視 */ }
-    return { people: [], expenses: [] };
+    return { people: [], expenses: [], settlements: [] };
   }
 
   // ---------- このスマホだけに保存 ----------
@@ -72,8 +83,19 @@
         state.expenses = state.expenses.filter((x) => x.id !== id);
         commit();
       },
+      async settle(s, expenseIds) {
+        const id = uid();
+        state.settlements.push({ id, ...settlementDoc(s, Date.now()) });
+        state.expenses.forEach((x) => { if (expenseIds.includes(x.id) && !x.settlementId) x.settlementId = id; });
+        commit();
+      },
+      async unsettle(id) {
+        state.settlements = state.settlements.filter((x) => x.id !== id);
+        state.expenses.forEach((x) => { if (x.settlementId === id) delete x.settlementId; });
+        commit();
+      },
       async reset() {
-        state = { people: [], expenses: [] };
+        state = { people: [], expenses: [], settlements: [] };
         commit();
       },
     };
@@ -125,18 +147,21 @@
         batch.set(fs.doc(db, "rooms", id, "people", p.id), { name: p.name, createdAt: p.createdAt || Date.now() }));
       local.expenses.forEach((e) =>
         batch.set(fs.doc(db, "rooms", id, "expenses", e.id), expenseDoc(e, e.createdAt || Date.now())));
+      local.settlements.forEach((s) =>
+        batch.set(fs.doc(db, "rooms", id, "settlements", s.id), settlementDoc(s, s.createdAt || Date.now())));
       await batch.commit();
     }
 
     const peopleCol = fs.collection(db, "rooms", roomId, "people");
     const expensesCol = fs.collection(db, "rooms", roomId, "expenses");
-    const state = { people: [], expenses: [] };
-    const ready = { people: false, expenses: false };
+    const settlementsCol = fs.collection(db, "rooms", roomId, "settlements");
+    const state = { people: [], expenses: [], settlements: [] };
+    const ready = { people: false, expenses: false, settlements: false };
     const listeners = [];
     const statusListeners = [];
     let status = "connecting";
     const setStatus = (s) => { status = s; statusListeners.forEach((cb) => cb(s)); };
-    const emit = () => { if (ready.people && ready.expenses) listeners.forEach((cb) => cb(state)); };
+    const emit = () => { if (ready.people && ready.expenses && ready.settlements) listeners.forEach((cb) => cb(state)); };
     const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const onErr = (err) => { console.error(err); setStatus("error"); };
 
@@ -149,6 +174,11 @@
     fs.onSnapshot(fs.query(expensesCol, fs.orderBy("createdAt")), (snap) => {
       state.expenses = docs(snap);
       ready.expenses = true;
+      emit();
+    }, onErr);
+    fs.onSnapshot(fs.query(settlementsCol, fs.orderBy("createdAt")), (snap) => {
+      state.settlements = docs(snap);
+      ready.settlements = true;
       emit();
     }, onErr);
 
@@ -176,8 +206,24 @@
         }));
       },
       async removeExpense(id) { write(fs.deleteDoc(fs.doc(expensesCol, id))); },
+      // 精算の記録と、対象の支払いへの印付けを一度に行う（どちらかだけになることはない）
+      async settle(s, expenseIds) {
+        const id = uid();
+        const batch = fs.writeBatch(db);
+        batch.set(fs.doc(settlementsCol, id), settlementDoc(s, Date.now()));
+        expenseIds.forEach((eid) => batch.update(fs.doc(expensesCol, eid), { settlementId: id }));
+        write(batch.commit());
+      },
+      async unsettle(id) {
+        const batch = fs.writeBatch(db);
+        batch.delete(fs.doc(settlementsCol, id));
+        state.expenses.filter((x) => x.settlementId === id)
+          .forEach((x) => batch.update(fs.doc(expensesCol, x.id), { settlementId: fs.deleteField() }));
+        write(batch.commit());
+      },
       async reset() {
         const batch = fs.writeBatch(db);
+        state.settlements.forEach((x) => batch.delete(fs.doc(settlementsCol, x.id)));
         state.expenses.forEach((x) => batch.delete(fs.doc(expensesCol, x.id)));
         state.people.forEach((x) => batch.delete(fs.doc(peopleCol, x.id)));
         write(batch.commit());

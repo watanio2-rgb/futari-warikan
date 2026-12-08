@@ -5,7 +5,8 @@
   const MAX_AMOUNT = 100000000;
 
   let store = null;
-  let state = { people: [], expenses: [] };
+  let state = { people: [], expenses: [], settlements: [] };
+  let pendingSettle = null; // 「精算済みにする」で記録する内容（render で計算）
   let editingId = null; // 編集中の支払いのID（null なら新規記録）
   let period = "all"; // 表示する期間："all" または "YYYY-MM"（この端末だけの表示設定）
 
@@ -83,9 +84,14 @@
     if (amount === null) return showError("expense-error", "金額は1〜1億までの整数（円）で入力してください。");
     if (!Calc.isValidDate(date)) return showError("expense-error", "日付を選んでください。");
     if (editingId) {
-      if (!state.expenses.some((x) => x.id === editingId)) {
+      const cur = state.expenses.find((x) => x.id === editingId);
+      if (!cur) {
         endEdit();
         return showError("expense-error", "この支払いは削除されたため、更新できませんでした。");
+      }
+      if (cur.settlementId) {
+        endEdit();
+        return showError("expense-error", "この支払いは精算済みになったため、更新できませんでした。");
       }
       store.updateExpense(editingId, { payerId, category, desc, amount, date });
       endEdit();
@@ -99,7 +105,7 @@
 
   function startEdit(id) {
     const e = state.expenses.find((x) => x.id === id);
-    if (!e) return;
+    if (!e || e.settlementId) return; // 精算済みは編集できない
     editingId = id;
     $("expense-payer").value = e.payerId;
     // 項目が無い（以前の記録）・一覧に無い場合は空欄のまま。選んでもらう
@@ -128,10 +134,29 @@
 
   function removeExpense(id) {
     const e = state.expenses.find((x) => x.id === id);
-    if (!e) return;
+    if (!e || e.settlementId) return; // 精算済みは削除できない
     if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？`)) return;
     if (editingId === id) endEdit();
     store.removeExpense(id);
+  }
+
+  $("settle-btn").addEventListener("click", () => {
+    const s = pendingSettle;
+    if (!s) return;
+    const lines = s.transfers.length
+      ? s.transfers.map((t) => `${t.fromName} → ${t.toName}  ${yen(t.amount)}`).join("\n")
+      : "（お金のやり取りはありません）";
+    const msg = `${s.label}の未精算の支払い ${s.count}件（合計 ${yen(s.total)}）を精算済みにします。\n\n${lines}\n\nお金のやり取りが済んでから押してください。`;
+    if (!confirm(msg)) return;
+    store.settle({ label: s.label, total: s.total, count: s.count, transfers: s.transfers }, s.expenseIds);
+  });
+
+  function undoSettlement(id) {
+    const s = state.settlements.find((x) => x.id === id);
+    if (!s) return;
+    const n = state.expenses.filter((x) => x.settlementId === id).length;
+    if (!confirm(`この精算（${s.label}）を取り消します。対象の支払い ${n}件は未精算に戻ります。よろしいですか？`)) return;
+    store.unsettle(id);
   }
 
   $("reset").addEventListener("click", () => {
@@ -234,6 +259,13 @@
       $("expense-amount").value = "";
       $("expense-date").value = today();
       showError("expense-error", "編集中の支払いが削除されたため、編集を終了しました。");
+    } else if (editingId && state.expenses.find((x) => x.id === editingId).settlementId) {
+      // 相手のスマホで精算済みになった
+      editingId = null;
+      $("expense-desc").value = "";
+      $("expense-amount").value = "";
+      $("expense-date").value = today();
+      showError("expense-error", "編集中の支払いが精算済みになったため、編集を終了しました。");
     }
     const editing = !!editingId;
     $("expense-card").classList.toggle("editing", editing);
@@ -283,19 +315,12 @@
     on.hidden = orphans.length === 0;
     on.textContent = `参加者が削除された支払いが${orphans.length}件あり、計算に含めていません。履歴で確認してください。`;
 
-    // 各人の支払額と差額
+    // 各人の支払額（差額は精算方法カードで、未精算の分から出す）
     const paidList = $("paid-list");
     paidList.replaceChildren();
     people.forEach((p) => {
       const li = el("li");
-      li.append(el("span", null, `${p.name} が支払った額`));
-      const right = el("span", "num", yen(r.paid[p.id]));
-      const b = r.balances[p.id];
-      if (b !== 0) {
-        right.append(document.createTextNode(" "));
-        right.append(el("span", b > 0 ? "diff-plus" : "diff-minus", b > 0 ? `(+${yen(b)})` : `(−${yen(-b)})`));
-      }
-      li.append(right);
+      li.append(el("span", null, `${p.name} が支払った額`), el("span", "num", yen(r.paid[p.id])));
       paidList.append(li);
     });
 
@@ -323,17 +348,22 @@
     });
     $("uncategorized-note").hidden = !cats.some((c) => c.category === Calc.UNCATEGORIZED);
 
-    // 精算
+    // 精算（まだ精算していない支払いだけで計算する）
+    const unsettled = expenses.filter((e) => !e.settlementId && ids.includes(e.payerId));
+    const settledCount = expenses.filter((e) => e.settlementId).length;
+    const u = Calc.settle(ids, unsettled);
     const tl = $("transfer-list");
     tl.replaceChildren();
     if (people.length < 2) {
       tl.append(el("li", "empty", "参加者を2人以上追加すると表示されます。"));
     } else if (expenses.length === 0) {
       tl.append(el("li", "empty", isMonth ? "この月の支払いはありません。" : "支払いを記録すると表示されます。"));
-    } else if (r.transfers.length === 0) {
+    } else if (unsettled.length === 0) {
+      tl.append(el("li", "empty", isMonth ? "この月の支払いはすべて精算済みです。" : "すべて精算済みです。"));
+    } else if (u.transfers.length === 0) {
       tl.append(el("li", "empty", "精算は不要です（負担額がぴったり同じです）。"));
     } else {
-      r.transfers.forEach((t) => {
+      u.transfers.forEach((t) => {
         const li = el("li");
         const who = el("span");
         who.append(el("span", "who", nameOf(t.from)), el("span", "arrow", "→"), el("span", "who", nameOf(t.to)));
@@ -341,6 +371,45 @@
         tl.append(li);
       });
     }
+    const info = $("transfer-info");
+    const infoText = [];
+    if (people.length >= 2 && unsettled.length) {
+      infoText.push(`未精算の支払い ${unsettled.length}件（合計 ${yen(u.total)}）から計算しています。`);
+      if (!u.divisible) infoText.push("1円未満の端数があります。");
+    }
+    if (people.length >= 2 && settledCount) infoText.push(`精算済みの ${settledCount}件は含めていません。`);
+    info.textContent = infoText.join("");
+    info.hidden = infoText.length === 0;
+    const canSettle = people.length >= 2 && unsettled.length > 0;
+    $("settle-btn").hidden = !canSettle;
+    pendingSettle = canSettle ? {
+      label: isMonth ? monthLabel(period) : "すべての期間",
+      total: u.total,
+      count: unsettled.length,
+      transfers: u.transfers.map((t) => ({ ...t, fromName: nameOf(t.from), toName: nameOf(t.to) })),
+      expenseIds: unsettled.map((e) => e.id),
+    } : null;
+
+    // 精算の記録（新しい順）
+    const sl = $("settlement-list");
+    sl.replaceChildren();
+    $("settlement-card").hidden = state.settlements.length === 0;
+    state.settlements.slice().sort((a, b) => b.createdAt - a.createdAt).forEach((s) => {
+      const li = el("li");
+      const body = el("div", "info");
+      const d = new Date(s.createdAt);
+      body.append(el("span", "desc", `${d.getMonth() + 1}/${d.getDate()} に精算 ・ ${s.label}`));
+      const lines = s.transfers.length
+        ? s.transfers.map((t) => `${t.fromName || nameOf(t.from)} → ${t.toName || nameOf(t.to)} ${yen(t.amount)}`).join("、")
+        : "お金のやり取りなし";
+      body.append(el("span", "meta", `${lines} ／ ${s.count}件・合計 ${yen(s.total)}`));
+      const ub = el("button", "text-btn", "取り消す");
+      ub.type = "button";
+      ub.setAttribute("aria-label", `${s.label}の精算を取り消す`);
+      ub.addEventListener("click", () => undoSettlement(s.id));
+      li.append(body, ub);
+      sl.append(li);
+    });
 
     // 月別
     const ml = $("month-list");
@@ -376,12 +445,18 @@
       const da = Calc.dateOf(a), db = Calc.dateOf(b);
       return da === db ? b.createdAt - a.createdAt : (da < db ? 1 : -1);
     }).forEach((e) => {
-      const li = el("li", e.id === editingId ? "is-editing" : null);
+      const li = el("li", e.id === editingId ? "is-editing" : (e.settlementId ? "is-settled" : null));
       const info = el("div", "info");
       const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
       const meta = el("span", "meta");
+      if (e.settlementId) meta.append(el("span", "tag settled", "精算済み"));
       meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${shortDate(Calc.dateOf(e))}${e.updatedAt ? " ・ 編集済み" : ""}`));
       info.append(el("span", "desc", e.desc), meta);
+      if (e.settlementId) {
+        li.append(info, el("span", "num", yen(e.amount)));
+        ex.append(li);
+        return;
+      }
       const eb = el("button", "text-btn", "編集");
       eb.type = "button";
       eb.setAttribute("aria-label", `${e.desc}を編集`);
