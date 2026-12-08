@@ -9,6 +9,7 @@
   let templateEditingId = null; // 編集中の固定費テンプレートのID
   let templateFormOpen = false;
   let recurringRunning = false;
+  let recurringAgain = false; // 実行中に新しいきっかけが来たら、終わったあともう一度確認する
   let editReturnTab = null; // 履歴から編集を始めたとき、終わったら戻るタブ
 
   // ---- タブ ----
@@ -253,11 +254,15 @@
 
   // 発生日が来た固定費を追加する（アプリを開いたとき・画面に戻ったとき・データが変わったとき）
   function runRecurring() {
-    if (!store || recurringRunning) return;
+    if (!store) return;
+    if (recurringRunning) { recurringAgain = true; return; }
     recurringRunning = true;
     store.runRecurring(today())
       .then((n) => { if (n > 0) toast(`固定費を ${n}件、支払いとして追加しました。`); })
-      .finally(() => { recurringRunning = false; });
+      .finally(() => {
+        recurringRunning = false;
+        if (recurringAgain) { recurringAgain = false; runRecurring(); }
+      });
   }
   let toastTimer = null;
   function toast(msg) {
