@@ -10,7 +10,8 @@ const srv = http.createServer((q, r) => {
   r.writeHead(200, { 'Content-Type': t + '; charset=utf-8' }); fs.createReadStream(f).pipe(r);
 }).listen(5173);
 const CONFIG = `window.FIREBASE_CONFIG={apiKey:"demo-key",authDomain:"x",projectId:"demo-warikan",appId:"x"};window.FIREBASE_EMULATOR={auth:"127.0.0.1:9099",firestore:"127.0.0.1:8080"};`;
-async function phone(b, mutateConfig = true) {
+// showAllTabs: 機能のテストでは、タブに関係なく全部のカードを表示して操作する（タブ自体は別にテストする）
+async function phone(b, mutateConfig = true, showAllTabs = true) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await ctx.route('https://www.gstatic.com/firebasejs/**', (rt) => {
     const f = FB + rt.request().url().split('/').pop();
@@ -19,6 +20,13 @@ async function phone(b, mutateConfig = true) {
   // 本番の Firebase には絶対につながないよう、設定は常にテスト用に差し替える
   await ctx.route('**/firebase-config.js', (rt) => rt.fulfill({ contentType: 'text/javascript', body: mutateConfig ? CONFIG : 'window.FIREBASE_CONFIG = null;' }));
   await ctx.route(/^https:\/\/[^/]*(googleapis\.com|firebaseapp\.com)\//, (rt) => rt.abort());
+  if (showAllTabs) {
+    await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      const st = document.createElement('style');
+      st.textContent = 'main > section[data-tab] { display: block !important; } main > section[hidden] { display: none !important; }';
+      document.head.append(st);
+    }));
+  }
   const p = await ctx.newPage();
   p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error') p.errs.push(m.text()); });
@@ -399,6 +407,53 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await C.waitForTimeout(500);
   console.log('local fixed after reload:', await C.textContent('#total'), '|', await C.textContent('#template-list'));
   if ((await C.textContent('#total')) !== '6,500円') throw new Error('local fixed failed');
+
+  // ---- タブ切り替え（全カード表示の上書きなし。スマホ内保存の新しい端末）----
+  const T = await phone(b, false, false);
+  await T.goto('http://localhost:5173/');
+  await T.waitForSelector('#share-local:not([hidden])', { state: 'attached' });
+  const visible = (sel) => T.isVisible(sel);
+  const active = () => T.$eval('#main', (m) => m.dataset.tabActive);
+  // 最初は記録タブ。参加者がいないので案内が出る
+  if ((await active()) !== 'record' || !(await visible('#no-people-card')) || !(await visible('#expense-card'))) throw new Error('initial tab wrong');
+  if (await visible('#history-title') || await visible('#summary-title') || await visible('#recurring-card')) throw new Error('other tabs visible');
+  // 案内のボタン → 設定タブ
+  await T.click('#go-settings');
+  if ((await active()) !== 'settings' || !(await visible('#person-form')) || !(await visible('#recurring-card'))) throw new Error('go-settings failed');
+  for (const n of ['りお', 'たろう']) { await T.fill('#person-name', n); await T.click('#person-form button'); }
+  // 記録タブで記録 → 「記録しました」
+  await T.click('.tab[data-tab-target="record"]');
+  if (await visible('#no-people-card')) throw new Error('notice should hide');
+  await add(T, 'りお', 'スーパー', '3000', '食費');
+  await T.waitForSelector('#toast:not([hidden])');
+  console.log('tab toast:', await T.textContent('#toast'));
+  // 集計タブ・精算タブ
+  await T.click('.tab[data-tab-target="summary"]');
+  if (!(await visible('#summary-title')) || !(await visible('#period-card')) || await visible('#expense-card')) throw new Error('summary tab wrong');
+  await T.click('.tab[data-tab-target="settle"]');
+  if (!(await visible('#transfer-list')) || (await T.textContent('#transfer-list')).trim() !== 'たろう→りお1,500円') throw new Error('settle tab wrong');
+  // 履歴から編集 → 記録タブに移る → 更新すると履歴タブに戻る
+  await T.click('.tab[data-tab-target="history"]');
+  await T.click('#expense-list li:has-text("スーパー") .text-btn');
+  if ((await active()) !== 'record' || (await T.textContent('#expense-title')) !== '支払いを編集') throw new Error('edit should open record tab');
+  await T.fill('#expense-amount', '4000');
+  await T.click('#expense-submit');
+  if ((await active()) !== 'history' || !(await T.textContent('#expense-list')).includes('4,000円')) throw new Error('should return to history after edit');
+  // 期間はタブ間で共通
+  const month = await T.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+  await T.selectOption('#period', month);
+  await T.click('.tab[data-tab-target="settle"]');
+  if ((await T.inputValue('#period')) !== month || !(await T.textContent('#transfer-title')).includes('月分')) throw new Error('period not shared across tabs');
+  // 再読み込みしても、最後に開いていたタブから始まる
+  await T.reload();
+  await T.waitForSelector('#share-local:not([hidden])', { state: 'attached' });
+  if ((await active()) !== 'settle' || !(await visible('#transfer-list'))) throw new Error('tab not remembered');
+  // 全消去ボタンは設定タブ
+  if (await visible('#reset')) throw new Error('reset visible outside settings');
+  await T.click('.tab[data-tab-target="settings"]');
+  if (!(await visible('#reset'))) throw new Error('reset not in settings');
+  console.log('tabs ok, errors:', T.errs);
+  if (T.errs.length) throw new Error('tab page errors');
 
   const bad = rejected.filter((x) => /ACCEPTED|REJECTED/.test(x));
   if (bad.length) throw new Error('rules accepted invalid data');

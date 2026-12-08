@@ -9,6 +9,23 @@
   let templateEditingId = null; // 編集中の固定費テンプレートのID
   let templateFormOpen = false;
   let recurringRunning = false;
+  let editReturnTab = null; // 履歴から編集を始めたとき、終わったら戻るタブ
+
+  // ---- タブ ----
+  const TAB_KEY = "warikan-tab";
+  const TABS = ["record", "history", "summary", "settle", "settings"];
+  function showTab(name, scrollTop = true) {
+    if (!TABS.includes(name)) name = "record";
+    $("main").dataset.tabActive = name;
+    document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tabTarget === name)));
+    try { localStorage.setItem(TAB_KEY, name); } catch (e) { /* 保存できなくても動く */ }
+    if (scrollTop) window.scrollTo(0, 0);
+  }
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tabTarget)));
+  let savedTab = null;
+  try { savedTab = localStorage.getItem(TAB_KEY); } catch (e) { /* 無視 */ }
+  showTab(savedTab || "record", false);
+  $("go-settings").addEventListener("click", () => showTab("settings"));
   let pendingSettle = null; // 「精算済みにする」で記録する内容（render で計算）
   let editingId = null; // 編集中の支払いのID（null なら新規記録）
   let period = "all"; // 表示する期間："all" または "YYYY-MM"（この端末だけの表示設定）
@@ -102,10 +119,13 @@
       }
       store.updateExpense(editingId, { payerId, category, desc, amount, date });
       endEdit();
+      returnFromEdit();
+      toast("更新しました。");
     } else {
       store.addExpense({ payerId, category, desc, amount, date });
       $("expense-desc").value = "";
       $("expense-amount").value = "";
+      toast("記録しました。");
     }
     showError("expense-error", "");
   });
@@ -122,8 +142,14 @@
     // 支払日の無い以前の記録は、履歴に出している記録日を入れておく
     $("expense-date").value = Calc.dateOf(e);
     showError("expense-error", "");
+    editReturnTab = $("main").dataset.tabActive === "record" ? null : $("main").dataset.tabActive;
     render();
-    $("expense-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    showTab("record");
+  }
+  // 編集を終えたら、編集を始めたタブ（履歴）に戻る
+  function returnFromEdit() {
+    if (editReturnTab) showTab(editReturnTab);
+    editReturnTab = null;
   }
 
   function endEdit() {
@@ -137,6 +163,7 @@
   $("expense-cancel").addEventListener("click", () => {
     showError("expense-error", "");
     endEdit();
+    returnFromEdit();
   });
 
   function removeExpense(id) {
@@ -610,7 +637,10 @@
       ex.append(li);
     });
 
-    $("reset").hidden = people.length === 0 && state.expenses.length === 0;
+    const nothing = people.length === 0 && state.expenses.length === 0 && (state.templates || []).length === 0;
+    $("reset-card").hidden = nothing;
+    // 参加者がまだいないときは、記録タブに案内を出す
+    $("no-people-card").hidden = !store || people.length > 0;
   }
 
   $("period").addEventListener("change", (ev) => {
