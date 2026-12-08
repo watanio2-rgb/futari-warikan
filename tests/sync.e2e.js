@@ -32,7 +32,7 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   // A: 先にローカル保存のデータを持っている状態から共有を開始（引き継ぎ確認）
   const A = await phone(b);
   await A.goto('http://localhost:5173/');
-  await A.evaluate(() => localStorage.setItem('warikan-v1', JSON.stringify({ people: [{ id: 'p1', name: 'りお', createdAt: 1 }], expenses: [{ id: 'e1', payerId: 'p1', desc: '以前の買い物', amount: 1000, createdAt: 2 }] })));
+  await A.evaluate(() => localStorage.setItem('warikan-v1', JSON.stringify({ people: [{ id: 'p1', name: 'りお', createdAt: 1 }], expenses: [{ id: 'e1', payerId: 'p1', desc: '以前の買い物', amount: 1000, createdAt: 2, updatedAt: 3 }] })));
   await A.reload();
   await wait(A, '#total', '1,000円');
   await wait(A, '#sync-status', '同期済み');
@@ -72,6 +72,46 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await wait(B, '#total', '4,001円');
   console.log('B reopen w/o link:', await B.textContent('#total'));
 
+  // ---- 編集 ----
+  const textEq = (p, s) => p.$eval(s, (e) => e.textContent.trim());
+  // B が「電気代」を編集 → A に反映
+  await B.click('#expense-list li:has-text("電気代") .text-btn');
+  if ((await textEq(B, '#expense-title')) !== '支払いを編集') throw new Error('edit mode not shown');
+  if ((await B.inputValue('#expense-amount')) !== '3001' || (await B.inputValue('#expense-category')) !== '光熱費') throw new Error('edit form not prefilled');
+  await B.selectOption('#expense-category', '通信費');
+  await B.fill('#expense-desc', 'スマホ代');
+  await B.fill('#expense-amount', '2000');
+  await B.click('#expense-submit');
+  if ((await textEq(B, '#expense-title')) !== '支払いを記録') throw new Error('edit mode not ended');
+  await wait(A, '#total', '3,000円');
+  await wait(A, '#expense-list', 'スマホ代');
+  const editedMeta = await A.$eval('#expense-list li:has-text("スマホ代") .meta', (e) => e.textContent);
+  console.log('A after B edit:', await A.textContent('#total'), '|', editedMeta);
+  if (!editedMeta.includes('通信費') || !editedMeta.includes('編集済み')) throw new Error('edited meta mismatch');
+  if ((await A.$$('#expense-list li')).length !== 2) throw new Error('edit created a duplicate');
+
+  // 以前の記録（未分類）を編集すると、項目は空欄で始まり、選ばないと更新できない
+  await A.click('#expense-list li:has-text("以前の買い物") .text-btn');
+  if ((await A.inputValue('#expense-category')) !== '') throw new Error('uncategorized edit should start blank');
+  await A.click('#expense-submit');
+  if (!(await A.textContent('#expense-error')).includes('項目を選んでください')) throw new Error('category required on edit');
+  // キャンセルすると元のまま
+  await A.click('#expense-cancel');
+  if ((await textEq(A, '#expense-title')) !== '支払いを記録' || (await A.inputValue('#expense-desc')) !== '') throw new Error('cancel failed');
+  await wait(B, '#category-list', '未分類');
+
+  // A が編集中の記録を B が削除 → A の編集モードが終わり、記録は復活しない
+  await A.click('#expense-list li:has-text("スマホ代") .text-btn');
+  await B.click('#expense-list li:has-text("スマホ代") .icon-btn');
+  await wait(A, '#expense-error', '削除されたため');
+  console.log('A message:', await A.textContent('#expense-error'));
+  if ((await textEq(A, '#expense-title')) !== '支払いを記録') throw new Error('edit mode not ended on remote delete');
+  await wait(A, '#total', '1,000円');
+
+  // 元に戻す
+  await add(A, 'たろう', '電気代', '3001');
+  await wait(B, '#total', '4,001円');
+
   // ルール確認：不正な金額は拒否される
   const rejected = await A.evaluate(async () => {
     const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
@@ -81,6 +121,23 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
     for (const data of [{ payerId: 'x', desc: 'x', amount: -5, createdAt: 1 }, { payerId: 'x', desc: 'x', amount: 1.5, createdAt: 1 }, { payerId: 'x', desc: 'x', amount: 5, createdAt: 1, extra: 1 }, { payerId: 'x', desc: 'x', amount: 5, createdAt: 1, category: 'でたらめ' }]) {
       try { await fs.setDoc(fs.doc(db, 'rooms', room, 'expenses', 'bad' + r.length), data); r.push('ACCEPTED'); } catch (e) { r.push(e.code); }
     }
+    // 編集のルール
+    const snap = await fs.getDocs(fs.collection(db, 'rooms', room, 'expenses'));
+    const target = snap.docs.find((d) => d.data().desc === '電気代');
+    const tref = target.ref;
+    for (const [label, patch] of [
+      ['update createdAt', { createdAt: 999, updatedAt: 1 }],
+      ['update w/o updatedAt', { amount: 10 }],
+      ['update bad amount', { amount: -1, updatedAt: 1 }],
+      ['update bad category', { category: 'でたらめ', updatedAt: 1 }],
+      ['update extra field', { hack: 1, updatedAt: 1 }],
+    ]) {
+      try { await fs.updateDoc(tref, patch); r.push(label + ' ACCEPTED'); } catch (e) { r.push(label + ' ' + e.code); }
+    }
+    try { await fs.updateDoc(tref, { amount: 3001, updatedAt: 5 }); r.push('valid update ok'); } catch (e) { r.push('valid update REJECTED ' + e.code); }
+    // 存在しない記録の更新は失敗する（復活しない）
+    try { await fs.updateDoc(fs.doc(db, 'rooms', room, 'expenses', 'nonexistent'), { amount: 1, updatedAt: 1 }); r.push('update missing ACCEPTED'); } catch (e) { r.push('update missing ' + e.code); }
+
     // 以前のアプリ（項目なし）からの書き込みは受け付ける
     try { await fs.setDoc(fs.doc(db, 'rooms', room, 'expenses', 'oldapp'), { payerId: 'x', desc: 'x', amount: 5, createdAt: 1 }); await fs.deleteDoc(fs.doc(db, 'rooms', room, 'expenses', 'oldapp')); r.push('old-app ok'); } catch (e) { r.push('old-app REJECTED ' + e.code); }
     try { await fs.getDocs(fs.collection(db, 'rooms')); r.push('list ACCEPTED'); } catch (e) { r.push('list ' + e.code); }
@@ -94,6 +151,17 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await C.goto('http://localhost:5173/');
   await C.waitForSelector('#share-local:not([hidden])');
   console.log('local mode:', (await C.textContent('#share-local-text')).slice(0, 30));
+  // スマホ内保存でも編集でき、再読み込み後も残る
+  await C.fill('#person-name', 'はなこ'); await C.click('#person-form button');
+  await add(C, 'はなこ', 'ランチ', '1200', '外食');
+  await C.click('#expense-list li:has-text("ランチ") .text-btn');
+  await C.fill('#expense-amount', '1500');
+  await C.click('#expense-submit');
+  await C.reload();
+  await C.waitForSelector('#share-local:not([hidden])');
+  const cText = await C.textContent('#expense-list');
+  console.log('local edit after reload:', await C.textContent('#total'), '|', cText);
+  if ((await C.textContent('#total')) !== '1,500円' || !cText.includes('編集済み')) throw new Error('local edit failed');
 
   const bad = rejected.filter((x) => /ACCEPTED|REJECTED/.test(x));
   if (bad.length) throw new Error('rules accepted invalid data');
