@@ -18,6 +18,12 @@
   function isRoomId(s) {
     return typeof s === "string" && /^[A-Za-z0-9]{24}$/.test(s);
   }
+  // Firestore に保存する支払いの形（項目は選ばれている場合だけ入れる）
+  function expenseDoc(e, createdAt) {
+    const d = { payerId: e.payerId, desc: e.desc, amount: e.amount, createdAt };
+    if (e.category) d.category = e.category;
+    return d;
+  }
   function readLocal() {
     try {
       const s = JSON.parse(localStorage.getItem(LOCAL_KEY));
@@ -110,9 +116,7 @@
       local.people.forEach((p) =>
         batch.set(fs.doc(db, "rooms", id, "people", p.id), { name: p.name, createdAt: p.createdAt || Date.now() }));
       local.expenses.forEach((e) =>
-        batch.set(fs.doc(db, "rooms", id, "expenses", e.id), {
-          payerId: e.payerId, desc: e.desc, amount: e.amount, createdAt: e.createdAt || Date.now(),
-        }));
+        batch.set(fs.doc(db, "rooms", id, "expenses", e.id), expenseDoc(e, e.createdAt || Date.now())));
       await batch.commit();
     }
 
@@ -155,9 +159,7 @@
       },
       async removePerson(id) { write(fs.deleteDoc(fs.doc(peopleCol, id))); },
       async addExpense(e) {
-        write(fs.setDoc(fs.doc(expensesCol, uid()), {
-          payerId: e.payerId, desc: e.desc, amount: e.amount, createdAt: Date.now(),
-        }));
+        write(fs.setDoc(fs.doc(expensesCol, uid()), expenseDoc(e, Date.now())));
       },
       async removeExpense(id) { write(fs.deleteDoc(fs.doc(expensesCol, id))); },
       async reset() {

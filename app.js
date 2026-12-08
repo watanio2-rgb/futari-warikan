@@ -61,12 +61,14 @@
   $("expense-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const payerId = $("expense-payer").value;
+    const category = $("expense-category").value;
     const desc = $("expense-desc").value.trim();
     const amount = parseAmount($("expense-amount").value);
     if (!state.people.some((p) => p.id === payerId)) return showError("expense-error", "先に参加者を追加してください。");
+    if (!Calc.CATEGORIES.includes(category)) return showError("expense-error", "項目を選んでください。");
     if (!desc) return showError("expense-error", "何に払ったかを入力してください。");
     if (amount === null) return showError("expense-error", "金額は1〜1億までの整数（円）で入力してください。");
-    store.addExpense({ payerId, desc, amount });
+    store.addExpense({ payerId, category, desc, amount });
     $("expense-desc").value = "";
     $("expense-amount").value = "";
     showError("expense-error", "");
@@ -205,6 +207,30 @@
       paidList.append(li);
     });
 
+    // 項目別
+    const cl = $("category-list");
+    cl.replaceChildren();
+    const cats = Calc.byCategory(people.map((p) => p.id), state.expenses);
+    if (cats.length === 0) cl.append(el("li", "empty", "支払いを記録すると表示されます。"));
+    cats.forEach((c) => {
+      const li = el("li");
+      const head = el("div", "cat-head");
+      const pct = r.total ? (c.amount / r.total) * 100 : 0;
+      head.append(
+        el("span", "cat-name", c.category),
+        el("span", "cat-count", `${c.count}件`),
+        el("span", "num", yen(c.amount)),
+        el("span", "cat-pct", `${pct < 1 && pct > 0 ? "<1" : Math.round(pct)}%`)
+      );
+      const bar = el("div", "cat-bar");
+      const fill = el("div", "cat-fill" + (c.category === Calc.UNCATEGORIZED ? " none" : ""));
+      fill.style.width = pct + "%";
+      bar.append(fill);
+      li.append(head, bar);
+      cl.append(li);
+    });
+    $("uncategorized-note").hidden = !cats.some((c) => c.category === Calc.UNCATEGORIZED);
+
     // 精算
     const tl = $("transfer-list");
     tl.replaceChildren();
@@ -232,7 +258,10 @@
       const li = el("li");
       const info = el("div", "info");
       const d = new Date(e.createdAt);
-      info.append(el("span", "desc", e.desc), el("span", "meta", `${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}`));
+      const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
+      const meta = el("span", "meta");
+      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${d.getMonth() + 1}/${d.getDate()}`));
+      info.append(el("span", "desc", e.desc), meta);
       const b = el("button", "icon-btn", "×");
       b.type = "button";
       b.setAttribute("aria-label", `${e.desc}を削除`);
@@ -245,6 +274,11 @@
   }
 
   // ---- 起動 ----
+  Calc.CATEGORIES.forEach((c) => {
+    const o = el("option", null, c);
+    o.value = c;
+    $("expense-category").append(o);
+  });
   render();
   Stores.openStore().then((s) => {
     store = s;

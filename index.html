@@ -29,9 +29,14 @@
     <!-- 支払いの記録 -->
     <section class="card">
       <h2>支払いを記録</h2>
-      <form id="expense-form" class="stack" autocomplete="off">
+      <form id="expense-form" class="stack" autocomplete="off" novalidate>
         <label>誰が
           <select id="expense-payer" required></select>
+        </label>
+        <label>項目
+          <select id="expense-category" required>
+            <option value="">選んでください</option>
+          </select>
         </label>
         <label>何に
           <input id="expense-desc" type="text" placeholder="例：スーパーで買い物" maxlength="40" required />
@@ -60,6 +65,13 @@
       <p id="remainder-note" class="note" hidden></p>
       <p id="orphan-note" class="note warn" hidden></p>
       <ul id="paid-list" class="paid-list"></ul>
+    </section>
+
+    <!-- 項目別 -->
+    <section class="card">
+      <h2>項目別</h2>
+      <ul id="category-list" class="categories"></ul>
+      <p id="uncategorized-note" class="note" hidden>「未分類」は、項目を選ぶ機能ができる前に記録した支払いです。</p>
     </section>
 
     <!-- 精算 -->
