@@ -23,7 +23,7 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow read, delete: if signedIn() && validRoomId(roomId);
         allow create: if signedIn() && validRoomId(roomId)
-          && request.resource.data.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category'])
           && request.resource.data.payerId is string
           && request.resource.data.desc is string
           && request.resource.data.desc.size() > 0
@@ -31,7 +31,10 @@ service cloud.firestore {
           && request.resource.data.amount is int
           && request.resource.data.amount > 0
           && request.resource.data.amount <= 100000000
-          && request.resource.data.createdAt is int;
+          && request.resource.data.createdAt is int
+          // 項目は任意（以前の記録には無い）。ある場合は決められた一覧のどれか
+          && (!('category' in request.resource.data)
+              || request.resource.data.category in ['食費', '日用品', '外食', '家賃', '光熱費', '通信費', '交通費', '娯楽', 'その他']);
         allow update: if false;
       }
     }

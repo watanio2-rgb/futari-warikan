@@ -50,7 +50,31 @@
     return { total, perPerson: total / n, divisible: remainder === 0, remainder, paid, balances, transfers };
   }
 
-  const api = { settle };
+  // 項目の一覧（表示順）。記録時に選んだものだけを使い、推測で振り分けない。
+  const CATEGORIES = ["食費", "日用品", "外食", "家賃", "光熱費", "通信費", "交通費", "娯楽", "その他"];
+  const UNCATEGORIZED = "未分類";
+
+  /**
+   * 項目別の合計。settle と同じく、参加者の支払いだけを対象にする。
+   * 項目が無い・一覧に無い記録は「未分類」にまとめる。
+   * @returns {{category:string, amount:number, count:number}[]} 金額の大きい順（同額は一覧の順）
+   */
+  function byCategory(people, expenses) {
+    const ids = new Set(people);
+    const map = new Map();
+    expenses.forEach((e) => {
+      if (!ids.has(e.payerId)) return;
+      const c = CATEGORIES.includes(e.category) ? e.category : UNCATEGORIZED;
+      const row = map.get(c) || { category: c, amount: 0, count: 0 };
+      row.amount += e.amount;
+      row.count += 1;
+      map.set(c, row);
+    });
+    const order = (c) => (c === UNCATEGORIZED ? CATEGORIES.length : CATEGORIES.indexOf(c));
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount || order(a.category) - order(b.category));
+  }
+
+  const api = { settle, byCategory, CATEGORIES, UNCATEGORIZED };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.Calc = api;
 })(this);

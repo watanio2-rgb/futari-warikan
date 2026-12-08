@@ -128,3 +128,14 @@ body.loading main { opacity: .5; pointer-events: none; }
 .share-buttons { margin-top: 8px; }
 .share-buttons .btn { flex: 1; }
 .note.warn { background: #fdecea; color: var(--danger); }
+
+/* 項目別 */
+.categories li { padding: 8px 0; }
+.cat-head { display: flex; align-items: baseline; gap: 8px; }
+.cat-name { font-weight: 600; }
+.cat-count { font-size: .8rem; color: var(--muted); flex: 1; }
+.cat-pct { font-size: .8rem; color: var(--muted); width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.cat-bar { height: 8px; background: var(--bg); border-radius: 999px; margin-top: 6px; overflow: hidden; }
+.cat-fill { height: 100%; background: var(--primary); border-radius: 999px; }
+.cat-fill.none { background: #b8c2bf; }
+.tag { display: inline-block; font-size: .75rem; background: var(--accent-bg); color: var(--primary); border-radius: 6px; padding: 0 6px; margin-right: 6px; }
