@@ -1,5 +1,5 @@
 // データの保存先。LocalStore（このスマホだけ）と FirebaseStore（ふたりで共有）が
-// 同じ形の操作（subscribe / addPerson / removePerson / addExpense / removeExpense / reset）を持つ。
+// 同じ形の操作（subscribe / addPerson / addExpense / addTemplate / runRecurring / reset など）を持つ。
 (function (global) {
   "use strict";
 
@@ -25,7 +25,23 @@
     if (e.updatedAt) d.updatedAt = e.updatedAt;
     if (e.date) d.date = e.date;
     if (e.settlementId) d.settlementId = e.settlementId;
+    if (e.templateId) d.templateId = e.templateId;
     return d;
+  }
+  // 固定費のテンプレート
+  function templateDoc(t) {
+    const d = {
+      name: t.name, category: t.category, amount: t.amount, payerId: t.payerId, day: t.day,
+      active: t.active, startDate: t.startDate, createdAt: t.createdAt,
+    };
+    if (t.lastMonth) d.lastMonth = t.lastMonth;
+    if (t.updatedAt) d.updatedAt = t.updatedAt;
+    return d;
+  }
+  function todayString() { return Calc.toDateString(new Date()); }
+  // テンプレートから作る支払い記録
+  function recurringExpense(t, o) {
+    return { payerId: t.payerId, desc: t.name, amount: t.amount, category: t.category, date: o.date, templateId: t.id };
   }
   function settlementDoc(s, createdAt) {
     return {
@@ -39,10 +55,11 @@
       const s = JSON.parse(localStorage.getItem(LOCAL_KEY));
       if (s && Array.isArray(s.people) && Array.isArray(s.expenses)) {
         if (!Array.isArray(s.settlements)) s.settlements = [];
+        if (!Array.isArray(s.templates)) s.templates = [];
         return s;
       }
     } catch (e) { /* 壊れたデータは無視 */ }
-    return { people: [], expenses: [], settlements: [] };
+    return { people: [], expenses: [], settlements: [], templates: [] };
   }
 
   // ---------- このスマホだけに保存 ----------
@@ -94,8 +111,51 @@
         state.expenses.forEach((x) => { if (x.settlementId === id) delete x.settlementId; });
         commit();
       },
+      async addTemplate(t) {
+        state.templates.push({ id: uid(), ...t, active: true, startDate: todayString(), createdAt: Date.now() });
+        commit();
+      },
+      async updateTemplate(id, t) {
+        const x = state.templates.find((y) => y.id === id);
+        if (!x) return;
+        Object.assign(x, { name: t.name, category: t.category, amount: t.amount, payerId: t.payerId, day: t.day, updatedAt: Date.now() });
+        commit();
+      },
+      // 再開したときは、再開した日以降の分から追加する（停止中の月はさかのぼらない）
+      async setTemplateActive(id, active) {
+        const x = state.templates.find((y) => y.id === id);
+        if (!x) return;
+        x.active = active;
+        if (active) x.startDate = todayString();
+        x.updatedAt = Date.now();
+        commit();
+      },
+      async removeTemplate(id) {
+        state.templates = state.templates.filter((x) => x.id !== id);
+        commit();
+      },
+      // 発生日が来た未追加の固定費を、通常の支払い記録として追加する。追加した件数を返す
+      async runRecurring(today) {
+        let added = 0;
+        let changed = false;
+        state.templates.forEach((t) => {
+          if (!state.people.some((p) => p.id === t.payerId)) return;
+          const occ = Calc.dueOccurrences(t, today);
+          if (!occ.length) return;
+          changed = true;
+          occ.forEach((o) => {
+            const id = Calc.recurringExpenseId(t.id, o.month);
+            if (state.expenses.some((x) => x.id === id)) return;
+            state.expenses.push({ id, ...recurringExpense(t, o), createdAt: Date.now() });
+            added++;
+          });
+          t.lastMonth = occ[occ.length - 1].month;
+        });
+        if (changed) commit();
+        return added;
+      },
       async reset() {
-        state = { people: [], expenses: [], settlements: [] };
+        state = { people: [], expenses: [], settlements: [], templates: [] };
         commit();
       },
     };
@@ -149,19 +209,22 @@
         batch.set(fs.doc(db, "rooms", id, "expenses", e.id), expenseDoc(e, e.createdAt || Date.now())));
       local.settlements.forEach((s) =>
         batch.set(fs.doc(db, "rooms", id, "settlements", s.id), settlementDoc(s, s.createdAt || Date.now())));
+      local.templates.forEach((t) =>
+        batch.set(fs.doc(db, "rooms", id, "templates", t.id), templateDoc(t)));
       await batch.commit();
     }
 
     const peopleCol = fs.collection(db, "rooms", roomId, "people");
     const expensesCol = fs.collection(db, "rooms", roomId, "expenses");
     const settlementsCol = fs.collection(db, "rooms", roomId, "settlements");
-    const state = { people: [], expenses: [], settlements: [] };
-    const ready = { people: false, expenses: false, settlements: false };
+    const templatesCol = fs.collection(db, "rooms", roomId, "templates");
+    const state = { people: [], expenses: [], settlements: [], templates: [] };
+    const ready = { people: false, expenses: false, settlements: false, templates: false };
     const listeners = [];
     const statusListeners = [];
     let status = "connecting";
     const setStatus = (s) => { status = s; statusListeners.forEach((cb) => cb(s)); };
-    const emit = () => { if (ready.people && ready.expenses && ready.settlements) listeners.forEach((cb) => cb(state)); };
+    const emit = () => { if (Object.values(ready).every(Boolean)) listeners.forEach((cb) => cb(state)); };
     const docs = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const onErr = (err) => { console.error(err); setStatus("error"); };
 
@@ -179,6 +242,11 @@
     fs.onSnapshot(fs.query(settlementsCol, fs.orderBy("createdAt")), (snap) => {
       state.settlements = docs(snap);
       ready.settlements = true;
+      emit();
+    }, onErr);
+    fs.onSnapshot(fs.query(templatesCol, fs.orderBy("createdAt")), (snap) => {
+      state.templates = docs(snap);
+      ready.templates = true;
       emit();
     }, onErr);
 
@@ -221,8 +289,71 @@
           .forEach((x) => batch.update(fs.doc(expensesCol, x.id), { settlementId: fs.deleteField() }));
         write(batch.commit());
       },
+      async addTemplate(t) {
+        write(fs.setDoc(fs.doc(templatesCol, uid()), templateDoc({ ...t, active: true, startDate: todayString(), createdAt: Date.now() })));
+      },
+      async updateTemplate(id, t) {
+        write(fs.updateDoc(fs.doc(templatesCol, id), {
+          name: t.name, category: t.category, amount: t.amount, payerId: t.payerId, day: t.day, updatedAt: Date.now(),
+        }));
+      },
+      async setTemplateActive(id, active) {
+        const patch = { active, updatedAt: Date.now() };
+        if (active) patch.startDate = todayString();
+        write(fs.updateDoc(fs.doc(templatesCol, id), patch));
+      },
+      async removeTemplate(id) { write(fs.deleteDoc(fs.doc(templatesCol, id))); },
+      // 発生日が来た未追加の固定費を追加する。
+      // トランザクションの中でテンプレートの「何月分まで追加したか」を読み直してから書くので、
+      // ふたりが同時に開いても同じ月が二重に追加されない（食い違えば Firestore がやり直す）。
+      // 通信できないときは何もしない（次に開いたときに追加される）。
+      async runRecurring(today) {
+        const due = () => state.templates.filter((t) =>
+          state.people.some((p) => p.id === t.payerId) && Calc.dueOccurrences(t, today).length);
+        if (!due().length) return 0;
+        // ふたりが同時に開いたときにぶつかりにくくするため、少し待ってから始める。
+        // その間に相手の追加が届いていれば、何もしない
+        await new Promise((r) => setTimeout(r, Math.random() * 800));
+        const candidates = due();
+        if (!candidates.length) return 0;
+        // 相手の端末が同じ月を先に追加した場合（already-exists）は、読み直してやり直す
+        for (let attempt = 1; ; attempt++) {
+          try {
+            return await fs.runTransaction(db, async (tx) => {
+              const plans = [];
+              for (const t of candidates) {
+                const ref = fs.doc(templatesCol, t.id);
+                const snap = await tx.get(ref);
+                if (!snap.exists()) continue;
+                const cur = { id: t.id, ...snap.data() };
+                const occ = Calc.dueOccurrences(cur, today);
+                if (!occ.length) continue;
+                const refs = occ.map((o) => fs.doc(expensesCol, Calc.recurringExpenseId(t.id, o.month)));
+                const snaps = [];
+                for (const r of refs) snaps.push(await tx.get(r));
+                plans.push({ ref, cur, occ, refs, snaps });
+              }
+              let added = 0;
+              plans.forEach((p) => {
+                p.occ.forEach((o, i) => {
+                  if (p.snaps[i].exists()) return;
+                  tx.set(p.refs[i], expenseDoc(recurringExpense(p.cur, o), Date.now()));
+                  added++;
+                });
+                tx.update(p.ref, { lastMonth: p.occ[p.occ.length - 1].month });
+              });
+              return added;
+            });
+          } catch (e) {
+            if (e && e.code === "already-exists" && attempt < 3) continue;
+            console.warn("固定費の自動追加をあとで行います:", e && e.code);
+            return 0;
+          }
+        }
+      },
       async reset() {
         const batch = fs.writeBatch(db);
+        state.templates.forEach((x) => batch.delete(fs.doc(templatesCol, x.id)));
         state.settlements.forEach((x) => batch.delete(fs.doc(settlementsCol, x.id)));
         state.expenses.forEach((x) => batch.delete(fs.doc(expensesCol, x.id)));
         state.people.forEach((x) => batch.delete(fs.doc(peopleCol, x.id)));

@@ -5,7 +5,11 @@
   const MAX_AMOUNT = 100000000;
 
   let store = null;
-  let state = { people: [], expenses: [], settlements: [] };
+  let state = { people: [], expenses: [], settlements: [], templates: [] };
+  let templateEditingId = null; // 編集中の固定費テンプレートのID
+  let templateFormOpen = false;
+  let recurringRunning = false;
+  let recurringAgain = false; // 実行中に新しいきっかけが来たら、終わったあともう一度確認する
   let pendingSettle = null; // 「精算済みにする」で記録する内容（render で計算）
   let editingId = null; // 編集中の支払いのID（null なら新規記録）
   let period = "all"; // 表示する期間："all" または "YYYY-MM"（この端末だけの表示設定）
@@ -64,6 +68,10 @@
   function removePerson(id) {
     if (state.expenses.some((e) => e.payerId === id)) {
       showError("person-error", `${nameOf(id)}さんの支払い記録があるため削除できません。先に履歴から削除してください。`);
+      return;
+    }
+    if ((state.templates || []).some((t) => t.payerId === id)) {
+      showError("person-error", `${nameOf(id)}さんが払う固定費があるため削除できません。先に固定費を変更か削除してください。`);
       return;
     }
     showError("person-error", "");
@@ -135,7 +143,8 @@
   function removeExpense(id) {
     const e = state.expenses.find((x) => x.id === id);
     if (!e || e.settlementId) return; // 精算済みは削除できない
-    if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？`)) return;
+    const note = e.templateId ? "\n（固定費から自動で追加された記録です。削除しても、この月の分が再び追加されることはありません）" : "";
+    if (!confirm(`「${e.desc}」（${yen(e.amount)}）を削除しますか？${note}`)) return;
     if (editingId === id) endEdit();
     store.removeExpense(id);
   }
@@ -159,10 +168,91 @@
     store.unsettle(id);
   }
 
+  // ---- 固定費 ----
+  function openTemplateForm(t) {
+    templateEditingId = t ? t.id : null;
+    templateFormOpen = true;
+    $("template-name").value = t ? t.name : "";
+    $("template-category").value = t ? t.category : "";
+    $("template-amount").value = t ? String(t.amount) : "";
+    $("template-day").value = String(t ? t.day : new Date().getDate());
+    showError("template-error", "");
+    render();
+    if (t) $("template-payer").value = t.payerId;
+    $("template-form").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  function closeTemplateForm() {
+    templateEditingId = null;
+    templateFormOpen = false;
+    render();
+  }
+  $("template-add").addEventListener("click", () => openTemplateForm(null));
+  $("template-cancel").addEventListener("click", () => { showError("template-error", ""); closeTemplateForm(); });
+  $("template-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("template-name").value.trim();
+    const category = $("template-category").value;
+    const amount = parseAmount($("template-amount").value);
+    const payerId = $("template-payer").value;
+    const day = Number($("template-day").value);
+    if (!name) return showError("template-error", "名前を入力してください。");
+    if (!Calc.CATEGORIES.includes(category)) return showError("template-error", "項目を選んでください。");
+    if (amount === null) return showError("template-error", "金額は1〜1億までの整数（円）で入力してください。");
+    if (!state.people.some((p) => p.id === payerId)) return showError("template-error", "払う人を選んでください。");
+    if (!Number.isInteger(day) || day < 1 || day > 31) return showError("template-error", "毎月の日を選んでください。");
+    const t = { name, category, amount, payerId, day };
+    if (templateEditingId) {
+      if (!state.templates.some((x) => x.id === templateEditingId)) {
+        closeTemplateForm();
+        return showError("template-error", "この固定費は削除されたため、更新できませんでした。");
+      }
+      store.updateTemplate(templateEditingId, t);
+    } else {
+      store.addTemplate(t);
+    }
+    showError("template-error", "");
+    closeTemplateForm();
+  });
+  function toggleTemplate(t) {
+    if (t.active) {
+      if (!confirm(`「${t.name}」の自動登録を停止しますか？\n停止中の月は追加されません。`)) return;
+    }
+    store.setTemplateActive(t.id, !t.active);
+  }
+  function removeTemplate(t) {
+    if (!confirm(`固定費「${t.name}」を削除しますか？\nこれまでに追加された支払い記録は残ります。`)) return;
+    if (templateEditingId === t.id) closeTemplateForm();
+    store.removeTemplate(t.id);
+  }
+
+  // 発生日が来た固定費を追加する（アプリを開いたとき・画面に戻ったとき・データが変わったとき）
+  function runRecurring() {
+    if (!store) return;
+    if (recurringRunning) { recurringAgain = true; return; }
+    recurringRunning = true;
+    store.runRecurring(today())
+      .then((n) => { if (n > 0) toast(`固定費を ${n}件、支払いとして追加しました。`); })
+      .finally(() => {
+        recurringRunning = false;
+        if (recurringAgain) { recurringAgain = false; runRecurring(); }
+      });
+  }
+  let toastTimer = null;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && store) { render(); runRecurring(); }
+  });
+
   $("reset").addEventListener("click", () => {
     const msg = store.mode === "shared"
-      ? "参加者と支払い記録をすべて消去します。相手のスマホからも消えます。よろしいですか？"
-      : "参加者と支払い記録をすべて消去します。よろしいですか？";
+      ? "参加者・支払い記録・固定費・精算の記録をすべて消去します。相手のスマホからも消えます。よろしいですか？"
+      : "参加者・支払い記録・固定費・精算の記録をすべて消去します。よろしいですか？";
     if (!confirm(msg)) return;
     store.reset();
   });
@@ -249,6 +339,61 @@
     });
     if (people.some((p) => p.id === prev)) sel.value = prev;
     sel.disabled = people.length === 0;
+
+    // 固定費：払う人の選択肢
+    const tps = $("template-payer");
+    const tprev = tps.value;
+    tps.replaceChildren();
+    people.forEach((p) => {
+      const o = el("option", null, p.name);
+      o.value = p.id;
+      tps.append(o);
+    });
+    if (people.some((p) => p.id === tprev)) tps.value = tprev;
+
+    // 固定費：一覧
+    const templates = state.templates || [];
+    if (templateEditingId && !templates.some((t) => t.id === templateEditingId)) {
+      templateEditingId = null;
+      templateFormOpen = false;
+      showError("template-error", "編集中の固定費が削除されたため、編集を終了しました。");
+    }
+    const tlist = $("template-list");
+    tlist.replaceChildren();
+    if (templates.length === 0) tlist.append(el("li", "empty", "まだ登録がありません。"));
+    const todayStr = today();
+    templates.slice().sort((a, b) => a.day - b.day || a.createdAt - b.createdAt).forEach((t) => {
+      const li = el("li", (t.active ? "" : "is-paused ") + (t.id === templateEditingId ? "is-editing" : ""));
+      const info = el("div", "info");
+      const meta = el("span", "meta");
+      if (!t.active) meta.append(el("span", "tag settled", "停止中"));
+      meta.append(el("span", "tag", t.category));
+      const next = Calc.nextOccurrence(t, todayStr);
+      meta.append(document.createTextNode(
+        `毎月${t.day}日 ・ ${nameOf(t.payerId)} が支払い${next ? ` ・ 次回 ${shortDate(next)}` : ""}`));
+      info.append(el("span", "desc", t.name), meta);
+      const eb = el("button", "text-btn", "編集");
+      eb.type = "button";
+      eb.setAttribute("aria-label", `${t.name}を編集`);
+      eb.addEventListener("click", () => openTemplateForm(t));
+      const pb = el("button", "text-btn", t.active ? "停止" : "再開");
+      pb.type = "button";
+      pb.setAttribute("aria-label", `${t.name}を${t.active ? "停止" : "再開"}`);
+      pb.addEventListener("click", () => toggleTemplate(t));
+      const db = el("button", "icon-btn", "×");
+      db.type = "button";
+      db.setAttribute("aria-label", `${t.name}を削除`);
+      db.addEventListener("click", () => removeTemplate(t));
+      const btns = el("div", "tpl-btns");
+      btns.append(eb, pb, db);
+      li.append(info, el("span", "num", yen(t.amount)), btns);
+      tlist.append(li);
+    });
+    $("template-form").hidden = !templateFormOpen;
+    $("template-add").hidden = templateFormOpen;
+    $("template-add").disabled = people.length === 0;
+    $("template-form-title").textContent = templateEditingId ? "固定費を編集" : "固定費を追加";
+    $("template-submit").textContent = templateEditingId ? "更新する" : "登録する";
     $("expense-submit").disabled = people.length === 0;
 
     // 編集モード
@@ -450,6 +595,7 @@
       const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
       const meta = el("span", "meta");
       if (e.settlementId) meta.append(el("span", "tag settled", "精算済み"));
+      if (e.templateId) meta.append(el("span", "tag fixed", "固定費"));
       meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${shortDate(Calc.dateOf(e))}${e.updatedAt ? " ・ 編集済み" : ""}`));
       info.append(el("span", "desc", e.desc), meta);
       if (e.settlementId) {
@@ -483,7 +629,15 @@
     const o = el("option", null, c);
     o.value = c;
     $("expense-category").append(o);
+    const o2 = el("option", null, c);
+    o2.value = c;
+    $("template-category").append(o2);
   });
+  for (let d = 1; d <= 31; d++) {
+    const o = el("option", null, `${d}日`);
+    o.value = String(d);
+    $("template-day").append(o);
+  }
   render();
   Stores.openStore().then((s) => {
     store = s;
@@ -493,6 +647,7 @@
     store.subscribe((st) => {
       state = st;
       render();
+      runRecurring();
     });
   });
 })();
