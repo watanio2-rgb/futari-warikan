@@ -311,35 +311,39 @@
         const candidates = state.templates.filter((t) =>
           state.people.some((p) => p.id === t.payerId) && Calc.dueOccurrences(t, today).length);
         if (!candidates.length) return 0;
-        try {
-          return await fs.runTransaction(db, async (tx) => {
-            const plans = [];
-            for (const t of candidates) {
-              const ref = fs.doc(templatesCol, t.id);
-              const snap = await tx.get(ref);
-              if (!snap.exists()) continue;
-              const cur = { id: t.id, ...snap.data() };
-              const occ = Calc.dueOccurrences(cur, today);
-              if (!occ.length) continue;
-              const refs = occ.map((o) => fs.doc(expensesCol, Calc.recurringExpenseId(t.id, o.month)));
-              const snaps = [];
-              for (const r of refs) snaps.push(await tx.get(r));
-              plans.push({ ref, cur, occ, refs, snaps });
-            }
-            let added = 0;
-            plans.forEach((p) => {
-              p.occ.forEach((o, i) => {
-                if (p.snaps[i].exists()) return;
-                tx.set(p.refs[i], expenseDoc(recurringExpense(p.cur, o), Date.now()));
-                added++;
+        // 相手の端末が同じ月を先に追加した場合（already-exists）は、読み直してやり直す
+        for (let attempt = 1; ; attempt++) {
+          try {
+            return await fs.runTransaction(db, async (tx) => {
+              const plans = [];
+              for (const t of candidates) {
+                const ref = fs.doc(templatesCol, t.id);
+                const snap = await tx.get(ref);
+                if (!snap.exists()) continue;
+                const cur = { id: t.id, ...snap.data() };
+                const occ = Calc.dueOccurrences(cur, today);
+                if (!occ.length) continue;
+                const refs = occ.map((o) => fs.doc(expensesCol, Calc.recurringExpenseId(t.id, o.month)));
+                const snaps = [];
+                for (const r of refs) snaps.push(await tx.get(r));
+                plans.push({ ref, cur, occ, refs, snaps });
+              }
+              let added = 0;
+              plans.forEach((p) => {
+                p.occ.forEach((o, i) => {
+                  if (p.snaps[i].exists()) return;
+                  tx.set(p.refs[i], expenseDoc(recurringExpense(p.cur, o), Date.now()));
+                  added++;
+                });
+                tx.update(p.ref, { lastMonth: p.occ[p.occ.length - 1].month });
               });
-              tx.update(p.ref, { lastMonth: p.occ[p.occ.length - 1].month });
+              return added;
             });
-            return added;
-          });
-        } catch (e) {
-          console.warn("固定費の自動追加をあとで行います:", e && e.code);
-          return 0;
+          } catch (e) {
+            if (e && e.code === "already-exists" && attempt < 3) continue;
+            console.warn("固定費の自動追加をあとで行います:", e && e.code);
+            return 0;
+          }
         }
       },
       async reset() {
