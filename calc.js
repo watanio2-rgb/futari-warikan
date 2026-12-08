@@ -108,7 +108,68 @@
     return Array.from(map.values()).sort((a, b) => (a.month < b.month ? 1 : -1));
   }
 
-  const api = { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, toDateString, CATEGORIES, UNCATEGORIZED };
+  // ---- 固定費 ----
+  const MONTH_RE = /^\d{4}-\d{2}$/;
+  function daysInMonth(ym) {
+    const [y, m] = ym.split("-").map(Number);
+    return new Date(y, m, 0).getDate();
+  }
+  function addMonth(ym, n) {
+    const [y, m] = ym.split("-").map(Number);
+    const d = new Date(y, m - 1 + n, 1);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  }
+  /** その月の発生日。「31日」など月に無い日は、その月の末日 */
+  function occurrenceDate(ym, day) {
+    return `${ym}-${pad(Math.min(day, daysInMonth(ym)))}`;
+  }
+  /** 固定費の支払い記録のID（テンプレートと月で決まるので、同じ月は二重に作れない） */
+  function recurringExpenseId(templateId, ym) {
+    return `fx_${templateId}_${ym}`;
+  }
+  const MAX_CATCH_UP = 24; // 長く開かなかった場合でも、一度に追加するのは最大2年分
+
+  /**
+   * まだ追加していない、発生日が来た分の一覧。
+   * - 停止中は無し
+   * - 開始日（登録日・再開日）より前の発生日は追加しない
+   * - 追加済みの月（lastMonth まで）は追加しない
+   * @param t テンプレート { day, active, startDate, lastMonth? }
+   * @param today "YYYY-MM-DD"
+   * @returns {{month:string, date:string}[]} 古い順
+   */
+  function dueOccurrences(t, today) {
+    if (!t || !t.active || !isValidDate(t.startDate) || !isValidDate(today)) return [];
+    if (!Number.isInteger(t.day) || t.day < 1 || t.day > 31) return [];
+    let m = t.startDate.slice(0, 7);
+    if (typeof t.lastMonth === "string" && MONTH_RE.test(t.lastMonth) && t.lastMonth >= m) m = addMonth(t.lastMonth, 1);
+    const end = today.slice(0, 7);
+    const out = [];
+    for (let i = 0; m <= end && i < 1200; i++, m = addMonth(m, 1)) {
+      const date = occurrenceDate(m, t.day);
+      if (date >= t.startDate && date <= today) out.push({ month: m, date });
+    }
+    return out.slice(-MAX_CATCH_UP);
+  }
+
+  /** 次に追加される日（一覧の表示用）。停止中は null */
+  function nextOccurrence(t, today) {
+    if (!t || !t.active || !isValidDate(t.startDate)) return null;
+    let m = today.slice(0, 7);
+    const from = t.startDate > today ? t.startDate : today;
+    if (from.slice(0, 7) > m) m = from.slice(0, 7);
+    if (typeof t.lastMonth === "string" && MONTH_RE.test(t.lastMonth) && t.lastMonth >= m) m = addMonth(t.lastMonth, 1);
+    for (let i = 0; i < 24; i++, m = addMonth(m, 1)) {
+      const date = occurrenceDate(m, t.day);
+      if (date >= t.startDate && date > today) return date;
+    }
+    return null;
+  }
+
+  const api = {
+    settle, byCategory, byMonth, dateOf, monthOf, isValidDate, toDateString, CATEGORIES, UNCATEGORIZED,
+    daysInMonth, addMonth, occurrenceDate, recurringExpenseId, dueOccurrences, nextOccurrence,
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.Calc = api;
 })(this);

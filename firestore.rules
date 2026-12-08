@@ -29,6 +29,16 @@ service cloud.firestore {
           && (isEdit() || isSettleMark());
       }
 
+      // 固定費のテンプレート
+      match /templates/{templateId} {
+        allow read, delete: if signedIn() && validRoomId(roomId);
+        allow create: if signedIn() && validRoomId(roomId)
+          && validTemplate(request.resource.data);
+        allow update: if signedIn() && validRoomId(roomId)
+          && validTemplate(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+      }
+
       // 精算の記録
       match /settlements/{settlementId} {
         allow read, delete: if signedIn() && validRoomId(roomId);
@@ -67,8 +77,30 @@ service cloud.firestore {
       && ((!('settlementId' in resource.data) && request.resource.data.settlementId is string)
           || (('settlementId' in resource.data) && !('settlementId' in request.resource.data)));
   }
+  function validTemplate(d) {
+    return d.keys().hasOnly(['name', 'category', 'amount', 'payerId', 'day', 'active', 'startDate', 'lastMonth', 'createdAt', 'updatedAt'])
+      && d.keys().hasAll(['name', 'category', 'amount', 'payerId', 'day', 'active', 'startDate', 'createdAt'])
+      && d.name is string
+      && d.name.size() > 0
+      && d.name.size() <= 40
+      && d.category in ['食費', '日用品', '外食', '家賃', '光熱費', '通信費', '交通費', '娯楽', 'その他']
+      && d.amount is int
+      && d.amount > 0
+      && d.amount <= 100000000
+      && d.payerId is string
+      && d.day is int
+      && d.day >= 1
+      && d.day <= 31
+      && d.active is bool
+      && d.startDate is string
+      && d.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      // 何月分まで自動で追加したか
+      && (!('lastMonth' in d) || (d.lastMonth is string && d.lastMonth.matches('^[0-9]{4}-[0-9]{2}$')))
+      && d.createdAt is int
+      && (!('updatedAt' in d) || d.updatedAt is int);
+  }
   function validExpense(d) {
-    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt', 'date', 'settlementId'])
+    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt', 'date', 'settlementId', 'templateId'])
       && d.payerId is string
       && d.desc is string
       && d.desc.size() > 0
@@ -79,6 +111,8 @@ service cloud.firestore {
       && d.createdAt is int
       && (!('updatedAt' in d) || d.updatedAt is int)
       && (!('settlementId' in d) || d.settlementId is string)
+      // 固定費から自動で追加された記録には、元のテンプレートのIDが入る
+      && (!('templateId' in d) || d.templateId is string)
       // 支払日は任意（以前の記録には無い）。ある場合は YYYY-MM-DD
       && (!('date' in d) || (d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
       // 項目は任意（以前の記録には無い）。ある場合は決められた一覧のどれか

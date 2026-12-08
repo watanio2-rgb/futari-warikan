@@ -54,6 +54,38 @@
     </section>
 
     <!-- 集計 -->
+    <!-- 固定費 -->
+    <section id="recurring-card" class="card">
+      <h2>固定費（毎月の自動登録）</h2>
+      <p class="help small top">登録した日が来ると、アプリを開いたときに支払いとして自動で追加されます。</p>
+      <ul id="template-list" class="templates"></ul>
+      <button id="template-add" type="button" class="btn ghost block">＋ 固定費を追加</button>
+      <form id="template-form" class="stack template-form" autocomplete="off" novalidate hidden>
+        <h3 id="template-form-title">固定費を追加</h3>
+        <label>名前
+          <input id="template-name" type="text" placeholder="例：家賃" maxlength="40" />
+        </label>
+        <label>項目
+          <select id="template-category">
+            <option value="">選んでください</option>
+          </select>
+        </label>
+        <label>金額（円）
+          <input id="template-amount" type="text" inputmode="numeric" placeholder="例：80000" />
+        </label>
+        <label>払う人
+          <select id="template-payer"></select>
+        </label>
+        <label>毎月
+          <select id="template-day"></select>
+        </label>
+        <p class="help small">31日など、その月に無い日は月末に追加します。登録した日より前の分はさかのぼって追加しません。</p>
+        <button id="template-submit" type="submit" class="btn primary block">登録する</button>
+        <button id="template-cancel" type="button" class="btn ghost block">キャンセル</button>
+      </form>
+      <p id="template-error" class="error" hidden></p>
+    </section>
+
     <!-- 表示する期間 -->
     <section id="period-card" class="card period">
       <label for="period">表示する期間</label>
@@ -129,6 +161,8 @@
       <button id="reset" type="button" class="btn ghost danger block">すべてのデータを消去</button>
     </section>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="firebase-config.js"></script>
   <script src="calc.js"></script>

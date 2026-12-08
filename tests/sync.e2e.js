@@ -202,6 +202,129 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await B.click('#expense-list li:has-text("ガス代") .icon-btn');
   await wait(A, '#total', '4,001円');
 
+  // ---- 固定費 ----
+  const countDesc = (p, text) => p.$$eval('#expense-list li', (ls, t) => ls.filter((l) => (l.querySelector('.desc') || {}).textContent === t).length, text);
+  const addTpl = async (p, name, cat, amount, payer, day) => {
+    await p.click('#template-add');
+    await p.fill('#template-name', name);
+    await p.selectOption('#template-category', cat);
+    await p.fill('#template-amount', amount);
+    await p.selectOption('#template-payer', { label: payer });
+    await p.selectOption('#template-day', String(day));
+    await p.click('#template-submit');
+  };
+  const todayDay = await A.evaluate(() => new Date().getDate());
+
+  // 入力チェック：名前なし
+  await A.click('#template-add');
+  await A.click('#template-submit');
+  if (!(await A.textContent('#template-error')).includes('名前を入力してください')) throw new Error('template validation');
+  await A.click('#template-cancel');
+
+  // 今日が発生日の固定費を登録 → 両方の端末で自動追加が走っても1件だけ
+  await addTpl(A, '家賃テスト', '家賃', '1000', 'りお', todayDay);
+  await wait(B, '#template-list', '家賃テスト');
+  await wait(B, '#total', '5,001円');
+  await A.waitForTimeout(1500);
+  console.log('fixed added:', await countDesc(A, '家賃テスト'), await countDesc(B, '家賃テスト'), '|', await B.$eval('#expense-list li:has-text("家賃テスト") .meta', (e) => e.textContent));
+  if ((await countDesc(A, '家賃テスト')) !== 1 || (await countDesc(B, '家賃テスト')) !== 1) throw new Error('fixed expense not exactly once');
+  if (!(await B.$eval('#expense-list li:has-text("家賃テスト") .meta', (e) => e.textContent)).includes('固定費')) throw new Error('fixed tag missing');
+  // 登録日より前の発生日（今日より前の日）は追加しない
+  if (todayDay > 1) {
+    await addTpl(B, '前日テスト', '光熱費', '10', 'たろう', todayDay - 1);
+    await wait(A, '#template-list', '前日テスト');
+    await A.waitForTimeout(1000);
+    if ((await countDesc(A, '前日テスト')) !== 0) throw new Error('should not backfill before start date');
+    await B.click('#template-list li:has-text("前日テスト") .icon-btn');
+    await wait(A, '#template-list', '家賃テスト');
+  }
+  // 再読み込みしても二重に追加されない
+  await A.reload(); await B.reload();
+  await wait(A, '#sync-status', '同期済み'); await wait(B, '#sync-status', '同期済み');
+  await A.waitForTimeout(1500);
+  if ((await countDesc(A, '家賃テスト')) !== 1) throw new Error('duplicated after reload');
+  // 自動追加の記録は通常どおり編集できる
+  await B.click('#expense-list li:has-text("家賃テスト") .text-btn');
+  await B.fill('#expense-amount', '1200');
+  await B.click('#expense-submit');
+  await wait(A, '#total', '5,201円');
+  // 削除しても同じ月に再追加されない
+  await A.click('#expense-list li:has-text("家賃テスト") .icon-btn');
+  await wait(B, '#total', '4,001円');
+  await B.reload();
+  await wait(B, '#sync-status', '同期済み');
+  await B.waitForTimeout(1500);
+  if ((await countDesc(B, '家賃テスト')) !== 0) throw new Error('re-added after delete');
+  console.log('after delete + reload:', await B.textContent('#total'));
+
+  // 一覧から編集・停止・再開・削除
+  await A.click('#template-list li:has-text("家賃テスト") .text-btn:has-text("編集")');
+  if ((await A.inputValue('#template-amount')) !== '1000' || (await A.inputValue('#template-category')) !== '家賃') throw new Error('template form not prefilled');
+  await A.fill('#template-amount', '80000');
+  await A.click('#template-submit');
+  await wait(B, '#template-list', '80,000円');
+  await A.click('#template-list li:has-text("家賃テスト") .text-btn:has-text("停止")');
+  await wait(B, '#template-list', '停止中');
+  await B.click('#template-list li:has-text("家賃テスト") .text-btn:has-text("再開")');
+  await A.waitForFunction(() => !document.querySelector('#template-list').textContent.includes('停止中'), null, { timeout: 10000 });
+  await A.waitForTimeout(1000);
+  // 再開しても、すでに追加済みの今月分は再追加されない
+  if ((await countDesc(A, '家賃テスト')) !== 0) throw new Error('re-added after resume');
+  await B.click('#template-list li:has-text("家賃テスト") .icon-btn');
+  await wait(A, '#template-list', 'まだ登録がありません');
+
+  // しばらく開いていなかった場合：さかのぼって来た分だけ追加。ふたりが同時に追加しても二重にならない
+  const backfill = await A.evaluate(async () => {
+    const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+    const db = fs.getFirestore();
+    const room = new URLSearchParams(location.hash.slice(1)).get('room');
+    const ppl = await fs.getDocs(fs.collection(db, 'rooms', room, 'people'));
+    const payer = ppl.docs.find((d) => d.data().name === 'たろう').id;
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    const startDate = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-01`;
+    await fs.setDoc(fs.doc(db, 'rooms', room, 'templates', 'tplBackfill'), { name: 'ネット代テスト', category: '通信費', amount: 100, payerId: payer, day: 1, active: true, startDate, createdAt: Date.now() });
+    return startDate;
+  });
+  await wait(B, '#total', '4,301円');
+  await A.waitForTimeout(2000);
+  const nA = await countDesc(A, 'ネット代テスト'), nB = await countDesc(B, 'ネット代テスト');
+  console.log('backfill from', backfill, '→ A:', nA, 'B:', nB, '| months:', await B.$$eval('#month-list li', (ls) => ls.map((l) => l.querySelector('.cat-name').textContent)));
+  if (nA !== 3 || nB !== 3) throw new Error('backfill count wrong');
+  // 項目別・精算にも含まれる
+  if (!(await A.textContent('#category-list')).includes('通信費')) throw new Error('fixed not in category summary');
+  const lm = await A.evaluate(async () => {
+    const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+    const db = fs.getFirestore();
+    const room = new URLSearchParams(location.hash.slice(1)).get('room');
+    return (await fs.getDoc(fs.doc(db, 'rooms', room, 'templates', 'tplBackfill'))).data().lastMonth;
+  });
+  console.log('lastMonth:', lm);
+
+  // ルール：不正なテンプレートは拒否
+  const tplRules = await A.evaluate(async () => {
+    const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+    const db = fs.getFirestore();
+    const room = new URLSearchParams(location.hash.slice(1)).get('room');
+    const base = { name: 'x', category: '家賃', amount: 1, payerId: 'p', day: 1, active: true, startDate: '2026-01-01', createdAt: 1 };
+    const out = [];
+    for (const [label, d] of [
+      ['day 0', { ...base, day: 0 }], ['day 32', { ...base, day: 32 }], ['bad category', { ...base, category: 'でたらめ' }],
+      ['no payer', (({ payerId, ...x }) => x)(base)], ['bad lastMonth', { ...base, lastMonth: '2026-1' }], ['extra', { ...base, hack: 1 }],
+    ]) {
+      try { await fs.setDoc(fs.doc(db, 'rooms', room, 'templates', 'bad' + out.length), d); out.push(label + ' ACCEPTED'); } catch (e) { out.push(label + ' ' + e.code); }
+    }
+    return out;
+  });
+  console.log('template rules:', tplRules.join(', '));
+  if (tplRules.some((x) => x.includes('ACCEPTED'))) throw new Error('template rules too loose');
+
+  // 片付け
+  await A.click('#template-list li:has-text("ネット代テスト") .icon-btn');
+  for (let i = 0; i < 3; i++) await A.click('#expense-list li:has-text("ネット代テスト") .icon-btn');
+  await wait(B, '#total', '4,001円');
+
   // ルール確認：不正な金額は拒否される
   const rejected = await A.evaluate(async () => {
     const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
@@ -262,10 +385,27 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await C.waitForSelector('#settlement-card:not([hidden])');
   console.log('local settle after reload:', await C.textContent('#transfer-list'), '|', await C.textContent('#settlement-list'));
   if (!(await C.textContent('#transfer-list')).includes('すべて精算済みです')) throw new Error('local settle failed');
+  // スマホ内保存でも固定費が追加され、再読み込みしても二重にならない
+  const cDay = await C.evaluate(() => new Date().getDate());
+  await C.click('#template-add');
+  await C.fill('#template-name', '家賃');
+  await C.selectOption('#template-category', '家賃');
+  await C.fill('#template-amount', '5000');
+  await C.selectOption('#template-day', String(cDay));
+  await C.click('#template-submit');
+  await C.waitForFunction(() => document.querySelector('#total').textContent === '6,500円', null, { timeout: 5000 });
+  await C.reload();
+  await C.waitForSelector('#share-local:not([hidden])');
+  await C.waitForTimeout(500);
+  console.log('local fixed after reload:', await C.textContent('#total'), '|', await C.textContent('#template-list'));
+  if ((await C.textContent('#total')) !== '6,500円') throw new Error('local fixed failed');
 
   const bad = rejected.filter((x) => /ACCEPTED|REJECTED/.test(x));
   if (bad.length) throw new Error('rules accepted invalid data');
-  if (A.errs.filter(e=>!/permission/i.test(e)).length || B.errs.length || C.errs.length) throw new Error('page errors');
+  // 409 (Conflict) は、ふたりが同時に固定費を追加しようとしたときに Firestore のトランザクションが
+  // 食い違いを検知した印（自動でやり直され、記録は二重にならない）。ブラウザの通信ログなので除外する
+  const realErrs = (errs, allowPermission) => errs.filter((e) => !/409 \(Conflict\)/.test(e) && !(allowPermission && /permission/i.test(e)));
+  if (realErrs(A.errs, true).length || realErrs(B.errs).length || C.errs.length) { console.log('PAGE ERRORS', JSON.stringify({ A: A.errs, B: B.errs, C: C.errs }).slice(0, 3000)); throw new Error('page errors'); }
   console.log('sync e2e passed');
   console.log('errors A:', A.errs.filter(e=>!/permission/i.test(e)), 'B:', B.errs, 'C:', C.errs);
   await b.close(); srv.close();

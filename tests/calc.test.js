@@ -1,6 +1,7 @@
 const assert = require("assert");
 process.env.TZ = "Asia/Tokyo";
-const { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, CATEGORIES } = require("../calc.js");
+const { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, CATEGORIES,
+  daysInMonth, addMonth, occurrenceDate, recurringExpenseId, dueOccurrences, nextOccurrence } = require("../calc.js");
 
 // 2人・割り切れる
 let r = settle(["a", "b"], [{ payerId: "a", amount: 3000 }, { payerId: "b", amount: 1000 }]);
@@ -88,5 +89,44 @@ assert.strictEqual(months.reduce((s, m) => s + m.total, 0), settle(["a", "b"], m
 // 月で絞った精算
 const dec = mex.filter((e) => monthOf(e) === "2026-12");
 assert.deepStrictEqual(settle(["a", "b"], dec).transfers, [{ from: "a", to: "b", amount: 1000 }]);
+
+// ---- 固定費 ----
+assert.strictEqual(daysInMonth("2026-02"), 28);
+assert.strictEqual(daysInMonth("2028-02"), 29);
+assert.strictEqual(addMonth("2026-12", 1), "2027-01");
+assert.strictEqual(occurrenceDate("2026-02", 31), "2026-02-28"); // 月に無い日は末日
+assert.strictEqual(occurrenceDate("2026-04", 31), "2026-04-30");
+assert.strictEqual(occurrenceDate("2026-05", 5), "2026-05-05");
+assert.strictEqual(recurringExpenseId("t1", "2026-12"), "fx_t1_2026-12");
+
+const tpl = (o) => ({ day: 25, active: true, startDate: "2026-12-08", ...o });
+// 登録日より前の発生日は追加しない（12/8 登録・毎月1日 → 12月分は無し）
+assert.deepStrictEqual(dueOccurrences(tpl({ day: 1 }), "2026-12-08"), []);
+// 登録日以降の発生日が来たら追加（12/8 登録・毎月8日 → 当日分を追加）
+assert.deepStrictEqual(dueOccurrences(tpl({ day: 8 }), "2026-12-08"), [{ month: "2026-12", date: "2026-12-08" }]);
+// 発生日がまだ来ていない
+assert.deepStrictEqual(dueOccurrences(tpl(), "2026-12-24"), []);
+assert.deepStrictEqual(dueOccurrences(tpl(), "2026-12-25"), [{ month: "2026-12", date: "2026-12-25" }]);
+// しばらく開かなかった → 来た分をまとめて（古い順）
+assert.deepStrictEqual(dueOccurrences(tpl(), "2027-02-26").map((x) => x.month), ["2026-12", "2027-01", "2027-02"]);
+// 追加済みの月は追加しない（二重追加しない）
+assert.deepStrictEqual(dueOccurrences(tpl({ lastMonth: "2027-01" }), "2027-02-26").map((x) => x.month), ["2027-02"]);
+assert.deepStrictEqual(dueOccurrences(tpl({ lastMonth: "2027-02" }), "2027-02-26"), []);
+// 停止中は追加しない
+assert.deepStrictEqual(dueOccurrences(tpl({ active: false }), "2027-02-26"), []);
+// 再開（startDate を再開日に）→ 停止中の月はさかのぼらない
+assert.deepStrictEqual(dueOccurrences(tpl({ startDate: "2027-02-10", lastMonth: "2026-12" }), "2027-03-25").map((x) => x.month), ["2027-02", "2027-03"]);
+// 31日 → 2月は28日
+assert.deepStrictEqual(dueOccurrences(tpl({ day: 31, startDate: "2027-02-01" }), "2027-02-28"), [{ month: "2027-02", date: "2027-02-28" }]);
+// 長期間でも最大24か月分
+assert.strictEqual(dueOccurrences(tpl({ startDate: "2020-01-01" }), "2026-12-31").length, 24);
+// 不正なテンプレートは何もしない
+assert.deepStrictEqual(dueOccurrences(tpl({ day: 0 }), "2027-01-01"), []);
+assert.deepStrictEqual(dueOccurrences(tpl({ startDate: "x" }), "2027-01-01"), []);
+// 次に追加される日
+assert.strictEqual(nextOccurrence(tpl({ day: 1 }), "2026-12-08"), "2027-01-01");
+assert.strictEqual(nextOccurrence(tpl(), "2026-12-08"), "2026-12-25");
+assert.strictEqual(nextOccurrence(tpl({ lastMonth: "2026-12" }), "2026-12-26"), "2027-01-25");
+assert.strictEqual(nextOccurrence(tpl({ active: false }), "2026-12-08"), null);
 
 console.log("all tests passed");
