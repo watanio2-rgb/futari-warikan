@@ -24,11 +24,26 @@ service cloud.firestore {
         allow read, delete: if signedIn() && validRoomId(roomId);
         allow create: if signedIn() && validRoomId(roomId)
           && validExpense(request.resource.data);
-        // 編集：内容は作成時と同じ条件で検証。記録日時は変えられず、編集日時を必ず付ける
         allow update: if signedIn() && validRoomId(roomId)
           && validExpense(request.resource.data)
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.updatedAt is int;
+          && (isEdit() || isSettleMark());
+      }
+
+      // 精算の記録
+      match /settlements/{settlementId} {
+        allow read, delete: if signedIn() && validRoomId(roomId);
+        allow create: if signedIn() && validRoomId(roomId)
+          && request.resource.data.keys().hasOnly(['createdAt', 'label', 'total', 'count', 'transfers'])
+          && request.resource.data.createdAt is int
+          && request.resource.data.label is string
+          && request.resource.data.label.size() <= 20
+          && request.resource.data.total is int
+          && request.resource.data.total >= 0
+          && request.resource.data.count is int
+          && request.resource.data.count > 0
+          && request.resource.data.transfers is list
+          && request.resource.data.transfers.size() <= 10;
+        allow update: if false;
       }
     }
   }
@@ -39,8 +54,21 @@ service cloud.firestore {
   function validRoomId(id) {
     return id.matches('^[A-Za-z0-9]{24}$');
   }
+  // 支払いの編集：精算済みの支払いは編集できない。記録日時は変えられず、編集日時を必ず付ける
+  function isEdit() {
+    return !('settlementId' in resource.data)
+      && !('settlementId' in request.resource.data)
+      && request.resource.data.createdAt == resource.data.createdAt
+      && request.resource.data.updatedAt is int;
+  }
+  // 精算済みの印を付ける／外す：settlementId 以外は変えられない
+  function isSettleMark() {
+    return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settlementId'])
+      && ((!('settlementId' in resource.data) && request.resource.data.settlementId is string)
+          || (('settlementId' in resource.data) && !('settlementId' in request.resource.data)));
+  }
   function validExpense(d) {
-    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt', 'date'])
+    return d.keys().hasOnly(['payerId', 'desc', 'amount', 'createdAt', 'category', 'updatedAt', 'date', 'settlementId'])
       && d.payerId is string
       && d.desc is string
       && d.desc.size() > 0
@@ -50,6 +78,7 @@ service cloud.firestore {
       && d.amount <= 100000000
       && d.createdAt is int
       && (!('updatedAt' in d) || d.updatedAt is int)
+      && (!('settlementId' in d) || d.settlementId is string)
       // 支払日は任意（以前の記録には無い）。ある場合は YYYY-MM-DD
       && (!('date' in d) || (d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
       // 項目は任意（以前の記録には無い）。ある場合は決められた一覧のどれか

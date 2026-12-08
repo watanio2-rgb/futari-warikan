@@ -145,6 +145,63 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   await B.click('#expense-list li:has-text("先月の買い物") .icon-btn');
   await wait(A, '#total', '4,001円');
 
+  // ---- 精算済みにする ----
+  const tx = (p) => p.$eval('#transfer-list', (e) => e.textContent.trim());
+  if ((await tx(A)) !== 'りお→たろう1,000.5円') throw new Error('before settle: ' + await tx(A));
+  await A.click('#settle-btn'); // 確認ダイアログは自動で OK
+  await B.waitForFunction(() => document.querySelector('#transfer-list').textContent.includes('すべて精算済みです'), null, { timeout: 10000 });
+  await B.waitForSelector('#settlement-card:not([hidden])');
+  const rec = await B.textContent('#settlement-list');
+  console.log('B settlement record:', rec);
+  if (!rec.includes('りお → たろう 1,000.5円') || !rec.includes('2件・合計 4,001円')) throw new Error('settlement record mismatch');
+  // 集計（使った金額）は変わらない
+  if ((await B.textContent('#total')) !== '4,001円') throw new Error('total changed by settle');
+  // 精算済みの支払いは編集・削除ボタンが無い
+  if ((await B.$$('#expense-list li.is-settled')).length !== 2 || (await B.$$('#expense-list li.is-settled .text-btn')).length !== 0) throw new Error('settled items editable');
+  if (!(await A.isHidden('#settle-btn'))) throw new Error('settle button should hide');
+
+  // ルール：精算済みの支払いは書き換えられない
+  const settleRules = await A.evaluate(async () => {
+    const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+    const db = fs.getFirestore();
+    const room = new URLSearchParams(location.hash.slice(1)).get('room');
+    const snap = await fs.getDocs(fs.collection(db, 'rooms', room, 'expenses'));
+    const ref = snap.docs.find((d) => d.data().desc === '電気代').ref;
+    const out = [];
+    try { await fs.updateDoc(ref, { amount: 1, updatedAt: 9 }); out.push('edit settled ACCEPTED'); } catch (e) { out.push('edit settled ' + e.code); }
+    try { await fs.updateDoc(ref, { settlementId: 'other' }); out.push('re-mark ACCEPTED'); } catch (e) { out.push('re-mark ' + e.code); }
+    try { await fs.updateDoc(ref, { settlementId: fs.deleteField(), amount: 1 }); out.push('unmark+edit ACCEPTED'); } catch (e) { out.push('unmark+edit ' + e.code); }
+    try { await fs.setDoc(fs.doc(db, 'rooms', room, 'settlements', 'bad'), { createdAt: 1, label: 'x', total: 1, count: 0, transfers: [] }); out.push('bad settlement ACCEPTED'); } catch (e) { out.push('bad settlement ' + e.code); }
+    return out;
+  });
+  console.log('settle rules:', settleRules);
+  if (settleRules.some((x) => x.includes('ACCEPTED'))) throw new Error('settle rules too loose');
+
+  // 精算後の新しい支払いだけで次の精算を計算する
+  await add(B, 'たろう', 'ガス代', '100', '光熱費');
+  await wait(A, '#transfer-list', 'りお→たろう50円');
+  console.log('A after new expense:', await tx(A), '|', await A.textContent('#transfer-info'));
+  if (!(await A.textContent('#transfer-info')).includes('精算済みの 2件は含めていません')) throw new Error('transfer info mismatch');
+
+  // A が編集中の支払いを B が精算 → A の編集が終わる
+  await A.click('#expense-list li:has-text("ガス代") .text-btn');
+  await B.click('#settle-btn');
+  await wait(A, '#expense-error', '精算済みになったため');
+  console.log('A message:', await A.textContent('#expense-error'));
+  if ((await A.$$('#settlement-list li')).length !== 2) throw new Error('second settlement missing');
+
+  // 取り消し：新しい方 → 古い方の順に取り消すと元に戻る
+  await A.click('#settlement-list li:first-child .text-btn');
+  await wait(B, '#transfer-list', 'りお→たろう50円');
+  await A.click('#settlement-list li:first-child .text-btn');
+  await B.waitForSelector('#settlement-card[hidden]', { state: 'attached' });
+  await wait(B, '#transfer-list', 'りお→たろう1,050.5円');
+  console.log('B after undo all:', await tx(B));
+  if ((await B.$$('#expense-list li.is-settled')).length !== 0) throw new Error('undo left settled items');
+  // 片付け
+  await B.click('#expense-list li:has-text("ガス代") .icon-btn');
+  await wait(A, '#total', '4,001円');
+
   // ルール確認：不正な金額は拒否される
   const rejected = await A.evaluate(async () => {
     const fs = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
@@ -198,6 +255,13 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   const cText = await C.textContent('#expense-list');
   console.log('local edit after reload:', await C.textContent('#total'), '|', cText);
   if ((await C.textContent('#total')) !== '1,500円' || !cText.includes('編集済み')) throw new Error('local edit failed');
+  // スマホ内保存でも精算済みにでき、再読み込み後も残る
+  await C.fill('#person-name', 'じろう'); await C.click('#person-form button');
+  await C.click('#settle-btn');
+  await C.reload();
+  await C.waitForSelector('#settlement-card:not([hidden])');
+  console.log('local settle after reload:', await C.textContent('#transfer-list'), '|', await C.textContent('#settlement-list'));
+  if (!(await C.textContent('#transfer-list')).includes('すべて精算済みです')) throw new Error('local settle failed');
 
   const bad = rejected.filter((x) => /ACCEPTED|REJECTED/.test(x));
   if (bad.length) throw new Error('rules accepted invalid data');
