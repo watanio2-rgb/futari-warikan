@@ -14,20 +14,15 @@
     <p id="sync-status" class="sync-status" hidden></p>
   </header>
 
-  <main>
-    <!-- 参加者 -->
-    <section class="card">
-      <h2>参加者</h2>
-      <form id="person-form" class="row" autocomplete="off">
-        <input id="person-name" type="text" placeholder="名前（例：りお）" maxlength="20" required />
-        <button type="submit" class="btn primary">追加</button>
-      </form>
-      <p id="person-error" class="error" hidden></p>
-      <ul id="person-list" class="chips"></ul>
+  <main id="main" data-tab-active="record">
+    <!-- 参加者がいないときの案内 -->
+    <section data-tab="record" id="no-people-card" class="card notice" hidden>
+      <p>まずは「設定」タブで、ふたりの名前を参加者として追加してください。</p>
+      <button id="go-settings" type="button" class="btn primary block">参加者を追加する</button>
     </section>
 
     <!-- 支払いの記録 -->
-    <section id="expense-card" class="card">
+    <section data-tab="record" id="expense-card" class="card">
       <h2 id="expense-title">支払いを記録</h2>
       <form id="expense-form" class="stack" autocomplete="off" novalidate>
         <label>誰が
@@ -53,9 +48,76 @@
       <p id="expense-error" class="error" hidden></p>
     </section>
 
-    <!-- 集計 -->
+    <!-- 表示する期間 -->
+    <section data-tab="history summary settle" id="period-card" class="card period">
+      <label for="period">表示する期間</label>
+      <select id="period"></select>
+    </section>
+
+    <!-- 履歴 -->
+    <section data-tab="history" class="card">
+      <h2 id="history-title">支払い履歴</h2>
+      <ul id="expense-list" class="expenses"></ul>
+    </section>
+
+    <section data-tab="summary" class="card">
+      <h2 id="summary-title">集計</h2>
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">合計</span>
+          <span id="total" class="stat-value">0円</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">一人あたり</span>
+          <span id="per-person" class="stat-value">—</span>
+        </div>
+      </div>
+      <p id="remainder-note" class="note" hidden></p>
+      <p id="orphan-note" class="note warn" hidden></p>
+      <ul id="paid-list" class="paid-list"></ul>
+    </section>
+
+    <!-- 項目別 -->
+    <section data-tab="summary" class="card">
+      <h2>項目別</h2>
+      <ul id="category-list" class="categories"></ul>
+      <p id="uncategorized-note" class="note" hidden>「未分類」は、項目を選ぶ機能ができる前に記録した支払いです。</p>
+    </section>
+
+    <!-- 月別 -->
+    <section data-tab="summary" class="card">
+      <h2>月別</h2>
+      <ul id="month-list" class="months"></ul>
+      <p class="help small">月をタップすると、その月だけを表示します。</p>
+    </section>
+
+    <!-- 精算 -->
+    <section data-tab="settle" class="card accent">
+      <h2 id="transfer-title">精算方法</h2>
+      <ul id="transfer-list" class="transfers"></ul>
+      <p id="transfer-info" class="help small" hidden></p>
+      <button id="settle-btn" type="button" class="btn primary block settle-btn" hidden>精算済みにする</button>
+    </section>
+
+    <!-- 精算の記録 -->
+    <section data-tab="settle" id="settlement-card" class="card" hidden>
+      <h2>精算の記録</h2>
+      <ul id="settlement-list" class="settlements"></ul>
+    </section>
+
+    <!-- 参加者 -->
+    <section data-tab="settings" class="card">
+      <h2>参加者</h2>
+      <form id="person-form" class="row" autocomplete="off">
+        <input id="person-name" type="text" placeholder="名前（例：りお）" maxlength="20" required />
+        <button type="submit" class="btn primary">追加</button>
+      </form>
+      <p id="person-error" class="error" hidden></p>
+      <ul id="person-list" class="chips"></ul>
+    </section>
+
     <!-- 固定費 -->
-    <section id="recurring-card" class="card">
+    <section data-tab="settings" id="recurring-card" class="card">
       <h2>固定費（毎月の自動登録）</h2>
       <p class="help small top">登録した日が来ると、アプリを開いたときに支払いとして自動で追加されます。</p>
       <ul id="template-list" class="templates"></ul>
@@ -86,59 +148,8 @@
       <p id="template-error" class="error" hidden></p>
     </section>
 
-    <!-- 表示する期間 -->
-    <section id="period-card" class="card period">
-      <label for="period">表示する期間</label>
-      <select id="period"></select>
-    </section>
-
-    <section class="card">
-      <h2 id="summary-title">集計</h2>
-      <div class="stats">
-        <div class="stat">
-          <span class="stat-label">合計</span>
-          <span id="total" class="stat-value">0円</span>
-        </div>
-        <div class="stat">
-          <span class="stat-label">一人あたり</span>
-          <span id="per-person" class="stat-value">—</span>
-        </div>
-      </div>
-      <p id="remainder-note" class="note" hidden></p>
-      <p id="orphan-note" class="note warn" hidden></p>
-      <ul id="paid-list" class="paid-list"></ul>
-    </section>
-
-    <!-- 項目別 -->
-    <section class="card">
-      <h2>項目別</h2>
-      <ul id="category-list" class="categories"></ul>
-      <p id="uncategorized-note" class="note" hidden>「未分類」は、項目を選ぶ機能ができる前に記録した支払いです。</p>
-    </section>
-
-    <!-- 精算 -->
-    <section class="card accent">
-      <h2 id="transfer-title">精算方法</h2>
-      <ul id="transfer-list" class="transfers"></ul>
-      <p id="transfer-info" class="help small" hidden></p>
-      <button id="settle-btn" type="button" class="btn primary block settle-btn" hidden>精算済みにする</button>
-    </section>
-
-    <!-- 精算の記録 -->
-    <section id="settlement-card" class="card" hidden>
-      <h2>精算の記録</h2>
-      <ul id="settlement-list" class="settlements"></ul>
-    </section>
-
-    <!-- 月別 -->
-    <section class="card">
-      <h2>月別</h2>
-      <ul id="month-list" class="months"></ul>
-      <p class="help small">月をタップすると、その月だけを表示します。</p>
-    </section>
-
     <!-- 共有 -->
-    <section id="share-card" class="card" hidden>
+    <section data-tab="settings" id="share-card" class="card" hidden>
       <h2>ふたりで共有</h2>
       <div id="share-shared" hidden>
         <p class="help">このリンクを相手に送って開いてもらうと、同じデータを見られます。記録はふたりのスマホにすぐ反映されます。</p>
@@ -154,13 +165,36 @@
       </div>
     </section>
 
-    <!-- 履歴 -->
-    <section class="card">
-      <h2 id="history-title">支払い履歴</h2>
-      <ul id="expense-list" class="expenses"></ul>
-      <button id="reset" type="button" class="btn ghost danger block">すべてのデータを消去</button>
+    <!-- データの消去 -->
+    <section data-tab="settings" id="reset-card" class="card">
+      <h2>データの消去</h2>
+      <p class="help">参加者・支払い記録・固定費・精算の記録をすべて消去します。共有中は相手のスマホからも消えます。</p>
+      <button id="reset" type="button" class="btn ghost danger block reset-btn">すべてのデータを消去</button>
     </section>
   </main>
+
+  <nav class="tabbar" role="tablist" aria-label="画面の切り替え">
+    <button type="button" role="tab" class="tab" data-tab-target="record" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>記録</span>
+    </button>
+    <button type="button" role="tab" class="tab" data-tab-target="history" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>
+      <span>履歴</span>
+    </button>
+    <button type="button" role="tab" class="tab" data-tab-target="summary" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M6 20v-6M11 20V6M16 20v-9M20.5 20v-3"/></svg>
+      <span>集計</span>
+    </button>
+    <button type="button" role="tab" class="tab" data-tab-target="settle" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>
+      <span>精算</span>
+    </button>
+    <button type="button" role="tab" class="tab" data-tab-target="settings" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+      <span>設定</span>
+    </button>
+  </nav>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
