@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node tests/calc.test.js",
-    "test:sync": "firebase emulators:exec --only firestore,auth --project demo-warikan \"node tests/sync.e2e.js\""
+    "test:sync": "firebase emulators:exec --only firestore,auth --project demo-warikan \"node tests/sync.e2e.js && node tests/pwa.e2e.js\""
   },
   "devDependencies": {
     "firebase": "13.4.0",
