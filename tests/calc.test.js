@@ -1,7 +1,8 @@
 const assert = require("assert");
 process.env.TZ = "Asia/Tokyo";
 const { settle, byCategory, byMonth, dateOf, monthOf, isValidDate, CATEGORIES,
-  daysInMonth, addMonth, occurrenceDate, recurringExpenseId, dueOccurrences, nextOccurrence } = require("../calc.js");
+  daysInMonth, addMonth, occurrenceDate, recurringExpenseId, dueOccurrences, nextOccurrence,
+  byDate, scheduledInMonth, monthlySeries, UNCATEGORIZED: UNCAT } = require("../calc.js");
 
 // 2人・割り切れる
 let r = settle(["a", "b"], [{ payerId: "a", amount: 3000 }, { payerId: "b", amount: 1000 }]);
@@ -128,5 +129,55 @@ assert.strictEqual(nextOccurrence(tpl({ day: 1 }), "2026-12-08"), "2027-01-01");
 assert.strictEqual(nextOccurrence(tpl(), "2026-12-08"), "2026-12-25");
 assert.strictEqual(nextOccurrence(tpl({ lastMonth: "2026-12" }), "2026-12-26"), "2027-01-25");
 assert.strictEqual(nextOccurrence(tpl({ active: false }), "2026-12-08"), null);
+
+// ---- カレンダー ----
+{
+  const ex = [
+    { id: "1", payerId: "a", amount: 1000, date: "2026-12-05", category: "食費" },
+    { id: "2", payerId: "b", amount: 250.5, date: "2026-12-05", category: "外食" },
+    { id: "3", payerId: "a", amount: 3000, date: "2026-12-20" },
+    { id: "4", payerId: "a", amount: 9999, date: "2026-11-30", category: "食費" },
+    { id: "5", payerId: "gone", amount: 700, date: "2026-12-05", category: "食費" }, // 削除された参加者は含めない
+    { id: "6", payerId: "b", amount: 400, createdAt: new Date(2026, 11, 7, 12).getTime(), category: "その他" }, // 日付なし → 記録日
+  ];
+  assert.deepStrictEqual(byDate(["a", "b"], ex, "2026-12"), {
+    "2026-12-05": { total: 1250.5, count: 2 }, "2026-12-20": { total: 3000, count: 1 }, "2026-12-07": { total: 400, count: 1 },
+  });
+  assert.deepStrictEqual(byDate(["a", "b"], ex, "2027-01"), {});
+
+  // 予定（これから追加される固定費）
+  const T = [
+    { id: "rent", name: "家賃", amount: 80000, category: "家賃", payerId: "a", day: 27, active: true, startDate: "2026-11-01", lastMonth: "2026-11" },
+    { id: "net", name: "ネット", amount: 5000, category: "通信費", payerId: "b", day: 1, active: true, startDate: "2026-11-01", lastMonth: "2026-12" },
+    { id: "stop", name: "停止中", amount: 1, category: "その他", payerId: "a", day: 30, active: false, startDate: "2026-11-01" },
+    { id: "orph", name: "払う人なし", amount: 1, category: "その他", payerId: "gone", day: 30, active: true, startDate: "2026-11-01" },
+    { id: "late", name: "あとから登録", amount: 2000, category: "光熱費", payerId: "a", day: 10, active: true, startDate: "2026-12-15" },
+    { id: "eom", name: "月末", amount: 300, category: "その他", payerId: "a", day: 31, active: true, startDate: "2026-11-01" },
+  ];
+  const sch = (ym, today, ids) => scheduledInMonth(T, ["a", "b"], ym, today, new Set(ids || [])).map((x) => `${x.templateId}@${x.date}`);
+  // 12/8 時点の12月：家賃（27日）と月末（31日）。ネットは追加済み、停止中・払う人なし・開始前は出さない
+  assert.deepStrictEqual(sch("2026-12", "2026-12-08"), ["rent@2026-12-27", "eom@2026-12-31"]);
+  // 追加済みの支払いがあれば出さない（lastMonth の更新が遅れても二重に見せない）
+  assert.deepStrictEqual(sch("2026-12", "2026-12-08", ["fx_rent_2026-12"]), ["eom@2026-12-31"]);
+  // 当日分（まだ追加されていない）は予定に出す。過ぎた日は出さない
+  assert.deepStrictEqual(sch("2026-12", "2026-12-27"), ["rent@2026-12-27", "eom@2026-12-31"]);
+  assert.deepStrictEqual(sch("2026-12", "2026-12-28"), ["eom@2026-12-31"]);
+  // 来月：全部の予定。2月の「31日」は28日
+  assert.deepStrictEqual(sch("2027-01", "2026-12-08"), ["net@2027-01-01", "late@2027-01-10", "rent@2027-01-27", "eom@2027-01-31"]);
+  assert.deepStrictEqual(sch("2027-02", "2026-12-08").pop(), "eom@2027-02-28");
+  // 過去の月には予定はない
+  assert.deepStrictEqual(sch("2026-11", "2026-12-08"), []);
+  // 金額はテンプレートのまま
+  assert.strictEqual(scheduledInMonth(T, ["a", "b"], "2026-12", "2026-12-08", new Set())[0].amount, 80000);
+
+  // 推移（支払いの無い月は 0、古い順）
+  assert.deepStrictEqual(monthlySeries(["a", "b"], ex, "2026-12", 3), [
+    { month: "2026-10", total: 0, count: 0 }, { month: "2026-11", total: 9999, count: 1 }, { month: "2026-12", total: 4650.5, count: 4 },
+  ]);
+  assert.deepStrictEqual(monthlySeries(["a", "b"], ex, "2026-12", 2, "食費").map((m) => m.total), [9999, 1000]);
+  assert.deepStrictEqual(monthlySeries(["a", "b"], ex, "2026-12", 1, UNCAT).map((m) => m.total), [3000]);
+  // 年をまたぐ
+  assert.deepStrictEqual(monthlySeries([], [], "2027-02", 4).map((m) => m.month), ["2026-11", "2026-12", "2027-01", "2027-02"]);
+}
 
 console.log("all tests passed");

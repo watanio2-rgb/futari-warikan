@@ -461,6 +461,40 @@ const wait = (p, sel, text) => p.waitForFunction(([s, t]) => document.querySelec
   if (await visible('#reset')) throw new Error('reset visible outside settings');
   await T.click('.tab[data-tab-target="settings"]');
   if (!(await visible('#reset'))) throw new Error('reset not in settings');
+  // カレンダー：今日の支出、日の一覧、来月の固定費の予定（合計には含めない）
+  await T.click('.tab[data-tab-target="settings"]');
+  await T.click('#template-add');
+  await T.fill('#template-name', 'ネット代'); await T.selectOption('#template-category', '通信費');
+  await T.fill('#template-amount', '5280'); await T.selectOption('#template-payer', { label: 'たろう' }); await T.selectOption('#template-day', '15');
+  await T.click('#template-submit');
+  await T.click('.tab[data-tab-target="calendar"]');
+  if (!(await visible('#calendar-card')) || await visible('#trend-card') || await visible('#period-card')) throw new Error('calendar tab wrong');
+  const todayStr = await T.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  const cell = await T.textContent(`[data-date="${todayStr}"] .amt`);
+  if (cell !== '4,000' || (await T.textContent('#cal-total')) !== '4,000円') throw new Error('calendar today wrong: ' + cell);
+  if (!(await T.textContent('#cal-day-list')).includes('スーパー')) throw new Error('calendar day list wrong');
+  await T.click('#cal-next');
+  const nextPlan = await T.evaluate(() => { const c = document.querySelector('.cal-day[data-date$="-15"] .plan'); return c && c.textContent; });
+  if (nextPlan !== '5,280' || (await T.textContent('#cal-sched')) !== '5,280円' || (await T.textContent('#cal-total')) !== '0円') throw new Error('calendar plan wrong: ' + nextPlan);
+  await T.click('.cal-day[data-date$="-15"]');
+  if (!/ネット代.*予定|予定.*ネット代/.test(await T.textContent('#cal-day-list'))) throw new Error('plan not listed');
+  if (!(await visible('#cal-today'))) throw new Error('back-to-month missing');
+  await T.click('#cal-today');
+  if ((await T.textContent('#cal-total')) !== '4,000円') throw new Error('back to this month failed');
+  console.log('calendar ok');
+  // 推移グラフ：今月の棒・内訳、項目の絞り込み
+  await T.click('.tab[data-tab-target="summary"]');
+  if (!(await visible('#trend-card'))) throw new Error('trend card missing');
+  if ((await T.$$('#trend-svg path.bar')).length !== 1) throw new Error('trend bars wrong');
+  const det = await T.textContent('#trend-detail');
+  if (!det.includes('4,000円') || !det.includes('食費')) throw new Error('trend detail wrong: ' + det);
+  await T.selectOption('#trend-category', '通信費');
+  if ((await T.$$('#trend-svg path.bar')).length !== 0 || !(await T.textContent('#trend-detail')).includes('0円')) throw new Error('trend filter wrong');
+  await T.selectOption('#trend-category', '');
+  await T.click('#trend-svg .hit >> nth=0');
+  if (!(await T.textContent('#trend-detail')).includes('（0件）')) throw new Error('trend pick wrong');
+  console.log('trend ok:', await T.$eval('#trend-desc', (d) => d.textContent));
+
   console.log('tabs ok, errors:', T.errs);
   if (T.errs.length) throw new Error('tab page errors');
 
