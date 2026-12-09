@@ -63,6 +63,37 @@
       <ul id="expense-list" class="expenses"></ul>
     </section>
 
+    <!-- カレンダー -->
+    <section data-tab="calendar" class="card" id="calendar-card">
+      <div class="cal-nav">
+        <button id="cal-prev" type="button" class="icon-btn" aria-label="前の月">◀</button>
+        <h2 id="cal-title">カレンダー</h2>
+        <button id="cal-next" type="button" class="icon-btn" aria-label="次の月">▶</button>
+      </div>
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">支出</span>
+          <span id="cal-total" class="stat-value">0円</span>
+          <span id="cal-count" class="stat-sub"></span>
+        </div>
+        <div class="stat sched">
+          <span class="stat-label">予定の固定費</span>
+          <span id="cal-sched" class="stat-value">—</span>
+          <span id="cal-sched-count" class="stat-sub"></span>
+        </div>
+      </div>
+      <div class="cal-grid cal-week" aria-hidden="true">
+        <span class="sun">日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span class="sat">土</span>
+      </div>
+      <div id="cal-grid" class="cal-grid"></div>
+      <p class="help small"><span class="legend-sched">予定</span> は、まだ追加されていない固定費です。追加される日にアプリを開くと支払いになります（合計には含めていません）。</p>
+      <button id="cal-today" type="button" class="btn ghost block" hidden>今月に戻る</button>
+    </section>
+    <section data-tab="calendar" class="card" id="cal-day-card">
+      <h2 id="cal-day-title"></h2>
+      <ul id="cal-day-list" class="expenses"></ul>
+    </section>
+
     <section data-tab="summary" class="card">
       <h2 id="summary-title">集計</h2>
       <div class="stats">
@@ -78,6 +109,19 @@
       <p id="remainder-note" class="note" hidden></p>
       <p id="orphan-note" class="note warn" hidden></p>
       <ul id="paid-list" class="paid-list"></ul>
+    </section>
+
+    <!-- 推移 -->
+    <section data-tab="summary" class="card" id="trend-card">
+      <h2>推移（直近6か月）</h2>
+      <label class="trend-filter">項目
+        <select id="trend-category"></select>
+      </label>
+      <div class="trend-chart">
+        <svg id="trend-svg" viewBox="0 0 340 190" role="img" aria-labelledby="trend-desc"><desc id="trend-desc"></desc></svg>
+      </div>
+      <div id="trend-detail" class="trend-detail"></div>
+      <p class="help small">棒をタップすると、その月の内訳を表示します。「表示する期間」に関係なく、精算済みも含めたすべての支払いで表示します。</p>
     </section>
 
     <!-- 項目別 -->
@@ -184,6 +228,10 @@
     <button type="button" role="tab" class="tab" data-tab-target="history" aria-selected="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>
       <span>履歴</span>
+    </button>
+    <button type="button" role="tab" class="tab" data-tab-target="calendar" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span>カレンダー</span>
     </button>
     <button type="button" role="tab" class="tab" data-tab-target="summary" aria-selected="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M6 20v-6M11 20V6M16 20v-9M20.5 20v-3"/></svg>

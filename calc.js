@@ -166,9 +166,75 @@
     return null;
   }
 
+  // ---- カレンダー・推移 ----
+  /**
+   * ある月の日ごとの合計（参加者が削除された支払いは含めない。集計・月別と同じ）
+   * @returns {Object<string,{total:number,count:number}>} "YYYY-MM-DD" → 合計
+   */
+  function byDate(people, expenses, ym) {
+    const ids = new Set(people);
+    const out = {};
+    expenses.forEach((e) => {
+      if (!ids.has(e.payerId)) return;
+      const d = dateOf(e);
+      if (d.slice(0, 7) !== ym) return;
+      const row = out[d] || (out[d] = { total: 0, count: 0 });
+      row.total += e.amount;
+      row.count += 1;
+    });
+    return out;
+  }
+
+  /**
+   * その月にこれから追加される固定費（予定）。まだ支払いではないので、合計には含めない。
+   * - 停止中・払う人がいないテンプレートは無し
+   * - 開始日より前、今日より前の日は無し（今日より前の未追加分は、次にアプリを開いたときに追加される）
+   * - すでに追加済みの月は無し
+   * @param existingIds 今ある支払いのID（追加済みの確認用）
+   * @returns {{templateId,date,name,amount,category,payerId}[]} 日付順
+   */
+  function scheduledInMonth(templates, people, ym, today, existingIds) {
+    const ids = new Set(people);
+    const out = [];
+    (templates || []).forEach((t) => {
+      if (!t || !t.active || !ids.has(t.payerId) || !isValidDate(t.startDate)) return;
+      if (!Number.isInteger(t.day) || t.day < 1 || t.day > 31) return;
+      if (typeof t.lastMonth === "string" && MONTH_RE.test(t.lastMonth) && t.lastMonth >= ym) return;
+      if (existingIds && existingIds.has(recurringExpenseId(t.id, ym))) return;
+      const date = occurrenceDate(ym, t.day);
+      if (date < t.startDate || date < today) return;
+      out.push({ templateId: t.id, date, name: t.name, amount: t.amount, category: t.category, payerId: t.payerId });
+    });
+    return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  }
+
+  /**
+   * 月ごとの合計の推移（支払いの無い月は 0）
+   * @param endYm 最後の月 "YYYY-MM"
+   * @param n 何か月分
+   * @param category 項目で絞る（null ならすべて。UNCATEGORIZED は項目の無い支払い）
+   * @returns {{month:string,total:number,count:number}[]} 古い順
+   */
+  function monthlySeries(people, expenses, endYm, n, category) {
+    const months = [];
+    for (let i = n - 1; i >= 0; i--) months.push(addMonth(endYm, -i));
+    const rows = new Map(months.map((m) => [m, { month: m, total: 0, count: 0 }]));
+    const ids = new Set(people);
+    expenses.forEach((e) => {
+      if (!ids.has(e.payerId)) return;
+      if (category != null && (CATEGORIES.includes(e.category) ? e.category : UNCATEGORIZED) !== category) return;
+      const row = rows.get(monthOf(e));
+      if (!row) return;
+      row.total += e.amount;
+      row.count += 1;
+    });
+    return months.map((m) => rows.get(m));
+  }
+
   const api = {
     settle, byCategory, byMonth, dateOf, monthOf, isValidDate, toDateString, CATEGORIES, UNCATEGORIZED,
     daysInMonth, addMonth, occurrenceDate, recurringExpenseId, dueOccurrences, nextOccurrence,
+    byDate, scheduledInMonth, monthlySeries,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else global.Calc = api;

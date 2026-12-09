@@ -14,7 +14,7 @@
 
   // ---- タブ ----
   const TAB_KEY = "warikan-tab";
-  const TABS = ["record", "history", "summary", "settle", "settings"];
+  const TABS = ["record", "history", "calendar", "summary", "settle", "settings"];
   function showTab(name, scrollTop = true) {
     if (!TABS.includes(name)) name = "record";
     $("main").dataset.tabActive = name;
@@ -30,6 +30,12 @@
   let pendingSettle = null; // 「精算済みにする」で記録する内容（render で計算）
   let editingId = null; // 編集中の支払いのID（null なら新規記録）
   let period = "all"; // 表示する期間："all" または "YYYY-MM"（この端末だけの表示設定）
+  let calMonth = null; // カレンダーで表示中の月（null なら今月）
+  let calDay = null; // カレンダーで選んだ日（null なら今日。別の月なら選択なし）
+  let trendMonth = null; // 推移グラフで選んだ月（null なら今月）
+  let trendCategory = ""; // 推移グラフの項目（"" ならすべて）
+  const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+  const TREND_MONTHS = 6;
 
   function today() { return Calc.toDateString(new Date()); }
   function monthLabel(m) {
@@ -616,37 +622,228 @@
     expenses.slice().sort((a, b) => {
       const da = Calc.dateOf(a), db = Calc.dateOf(b);
       return da === db ? b.createdAt - a.createdAt : (da < db ? 1 : -1);
-    }).forEach((e) => {
-      const li = el("li", e.id === editingId ? "is-editing" : (e.settlementId ? "is-settled" : null));
-      const info = el("div", "info");
-      const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
-      const meta = el("span", "meta");
-      if (e.settlementId) meta.append(el("span", "tag settled", "精算済み"));
-      if (e.templateId) meta.append(el("span", "tag fixed", "固定費"));
-      meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${shortDate(Calc.dateOf(e))}${e.updatedAt ? " ・ 編集済み" : ""}`));
-      info.append(el("span", "desc", e.desc), meta);
-      if (e.settlementId) {
-        li.append(info, el("span", "num", yen(e.amount)));
-        ex.append(li);
-        return;
-      }
-      const eb = el("button", "text-btn", "編集");
-      eb.type = "button";
-      eb.setAttribute("aria-label", `${e.desc}を編集`);
-      eb.addEventListener("click", () => startEdit(e.id));
-      const b = el("button", "icon-btn", "×");
-      b.type = "button";
-      b.setAttribute("aria-label", `${e.desc}を削除`);
-      b.addEventListener("click", () => removeExpense(e.id));
-      li.append(info, el("span", "num", yen(e.amount)), eb, b);
-      ex.append(li);
-    });
+    }).forEach((e) => ex.append(expenseItem(e)));
+
+    renderCalendar(ids);
+    renderTrend(ids);
 
     const nothing = people.length === 0 && state.expenses.length === 0 && (state.templates || []).length === 0;
     $("reset-card").hidden = nothing;
     // 参加者がまだいないときは、記録タブに案内を出す
     $("no-people-card").hidden = !store || people.length > 0;
   }
+
+  // 支払い1件の行（履歴・カレンダーで共通）
+  function expenseItem(e) {
+    const li = el("li", e.id === editingId ? "is-editing" : (e.settlementId ? "is-settled" : null));
+    const info = el("div", "info");
+    const cat = Calc.CATEGORIES.includes(e.category) ? e.category : Calc.UNCATEGORIZED;
+    const meta = el("span", "meta");
+    if (e.settlementId) meta.append(el("span", "tag settled", "精算済み"));
+    if (e.templateId) meta.append(el("span", "tag fixed", "固定費"));
+    meta.append(el("span", "tag", cat), document.createTextNode(`${nameOf(e.payerId)} が支払い ・ ${shortDate(Calc.dateOf(e))}${e.updatedAt ? " ・ 編集済み" : ""}`));
+    info.append(el("span", "desc", e.desc), meta);
+    if (e.settlementId) {
+      li.append(info, el("span", "num", yen(e.amount)));
+      return li;
+    }
+    const eb = el("button", "text-btn", "編集");
+    eb.type = "button";
+    eb.setAttribute("aria-label", `${e.desc}を編集`);
+    eb.addEventListener("click", () => startEdit(e.id));
+    const b = el("button", "icon-btn", "×");
+    b.type = "button";
+    b.setAttribute("aria-label", `${e.desc}を削除`);
+    b.addEventListener("click", () => removeExpense(e.id));
+    li.append(info, el("span", "num", yen(e.amount)), eb, b);
+    return li;
+  }
+
+  // ---- カレンダー ----
+  // 日ごとの支払い（記録された金額だけ）と、これから追加される固定費（予定・合計には含めない）
+  function renderCalendar(ids) {
+    const todayStr = today();
+    const thisMonth = todayStr.slice(0, 7);
+    const ym = calMonth || thisMonth;
+    const [y, m] = ym.split("-").map(Number);
+    $("cal-title").textContent = monthLabel(ym);
+    $("cal-today").hidden = ym === thisMonth;
+
+    const days = Calc.byDate(ids, state.expenses, ym);
+    const existing = new Set(state.expenses.map((e) => e.id));
+    const plans = ym >= thisMonth ? Calc.scheduledInMonth(state.templates, ids, ym, todayStr, existing) : [];
+    const plansByDate = {};
+    plans.forEach((p) => (plansByDate[p.date] = plansByDate[p.date] || []).push(p));
+
+    const monthTotal = Object.values(days).reduce((a, d) => a + d.total, 0);
+    const monthCount = Object.values(days).reduce((a, d) => a + d.count, 0);
+    $("cal-total").textContent = yen(monthTotal);
+    $("cal-count").textContent = `${monthCount}件`;
+    const planTotal = plans.reduce((a, p) => a + p.amount, 0);
+    $("cal-sched").textContent = ym < thisMonth ? "—" : plans.length ? yen(planTotal) : "なし";
+    $("cal-sched-count").textContent = plans.length ? `${plans.length}件` : (ym < thisMonth ? "過ぎた月" : "");
+
+    // 選んでいる日：この月の日でなければ、今月なら今日・それ以外は選択なし
+    let sel = calDay && calDay.slice(0, 7) === ym ? calDay : (ym === thisMonth ? todayStr : null);
+
+    const grid = $("cal-grid");
+    grid.replaceChildren();
+    const first = new Date(y, m - 1, 1).getDay();
+    for (let i = 0; i < first; i++) grid.append(el("span", "cal-day blank"));
+    const n = Calc.daysInMonth(ym);
+    for (let d = 1; d <= n; d++) {
+      const date = `${ym}-${String(d).padStart(2, "0")}`;
+      const day = days[date];
+      const pl = plansByDate[date];
+      const cls = ["cal-day"];
+      if (date === todayStr) cls.push("today");
+      if (date === sel) cls.push("selected");
+      const btn = el("button", cls.join(" "));
+      btn.type = "button";
+      btn.dataset.date = date;
+      btn.append(el("span", "d", String(d)));
+      const label = [`${m}月${d}日`];
+      if (day) {
+        btn.append(el("span", "amt", day.total.toLocaleString("ja-JP", { maximumFractionDigits: 2 })));
+        label.push(`支出 ${yen(day.total)}`);
+      }
+      if (pl) {
+        const pt = pl.reduce((a, p) => a + p.amount, 0);
+        btn.append(el("span", "plan", pt.toLocaleString("ja-JP", { maximumFractionDigits: 2 })));
+        label.push(`予定 ${yen(pt)}`);
+      }
+      btn.setAttribute("aria-label", label.join("、"));
+      btn.setAttribute("aria-pressed", String(date === sel));
+      btn.addEventListener("click", () => { calDay = date; render(); });
+      grid.append(btn);
+    }
+
+    // 選んだ日の一覧
+    const list = $("cal-day-list");
+    list.replaceChildren();
+    $("cal-day-card").hidden = !sel;
+    if (!sel) return;
+    const [, sm, sd] = sel.split("-").map(Number);
+    const wd = WEEKDAYS[new Date(y, sm - 1, sd).getDay()];
+    const dayItems = state.expenses.filter((e) => ids.includes(e.payerId) && Calc.dateOf(e) === sel)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const dayTotal = dayItems.reduce((a, e) => a + e.amount, 0);
+    $("cal-day-title").textContent = `${sm}月${sd}日（${wd}）` + (dayItems.length ? ` ・ ${yen(dayTotal)}` : "");
+    dayItems.forEach((e) => list.append(expenseItem(e)));
+    (plansByDate[sel] || []).forEach((p) => {
+      const li = el("li", "is-plan");
+      const info = el("div", "info");
+      const meta = el("span", "meta");
+      meta.append(el("span", "tag plan", "予定"), el("span", "tag", p.category), document.createTextNode(`${nameOf(p.payerId)} が支払い ・ 固定費`));
+      info.append(el("span", "desc", p.name), meta);
+      li.append(info, el("span", "num", yen(p.amount)));
+      list.append(li);
+    });
+    if (!list.children.length) list.append(el("li", "empty", "この日の支払いはありません。"));
+  }
+  function moveCalendar(n) {
+    calMonth = Calc.addMonth(calMonth || today().slice(0, 7), n);
+    calDay = null;
+    render();
+  }
+  $("cal-prev").addEventListener("click", () => moveCalendar(-1));
+  $("cal-next").addEventListener("click", () => moveCalendar(1));
+  $("cal-today").addEventListener("click", () => { calMonth = null; calDay = null; render(); });
+
+  // ---- 推移グラフ（直近6か月の月ごとの合計。棒をタップすると内訳） ----
+  const SVGNS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs, text) {
+    const e = document.createElementNS(SVGNS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v));
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  // 目盛り：1・2・5 × 10の累乗で、3〜5本になる間隔
+  function niceStep(max) {
+    if (max <= 0) return 1000;
+    const raw = max / 4;
+    const p = Math.pow(10, Math.floor(Math.log10(raw)));
+    for (const k of [1, 2, 5, 10]) if (k * p >= raw) return k * p;
+    return 10 * p;
+  }
+  function axisLabel(v) {
+    if (v === 0) return "0";
+    if (v % 10000 === 0) return `${v / 10000}万`;
+    return v.toLocaleString("ja-JP");
+  }
+  function renderTrend(ids) {
+    // 項目の選択肢（未分類は、その支払いがあるときだけ）
+    const cs = $("trend-category");
+    const opts = [["", "すべての項目"], ...Calc.CATEGORIES.map((c) => [c, c])];
+    if (state.expenses.some((e) => !Calc.CATEGORIES.includes(e.category))) opts.push([Calc.UNCATEGORIZED, Calc.UNCATEGORIZED]);
+    if (!opts.some(([v]) => v === trendCategory)) trendCategory = "";
+    cs.replaceChildren(...opts.map(([v, t]) => { const o = el("option", null, t); o.value = v; return o; }));
+    cs.value = trendCategory;
+
+    const endYm = today().slice(0, 7);
+    const series = Calc.monthlySeries(ids, state.expenses, endYm, TREND_MONTHS, trendCategory || null);
+    if (!series.some((s) => s.month === trendMonth)) trendMonth = endYm;
+
+    const W = 340, H = 190, L = 40, R = 6, T = 18, B = 24;
+    const max = Math.max(0, ...series.map((s) => s.total));
+    const step = niceStep(max);
+    const top = Math.max(step, Math.ceil(max / step) * step);
+    const y = (v) => T + (H - T - B) * (1 - v / top);
+    const slot = (W - L - R) / series.length;
+    const bw = Math.min(32, slot * 0.56);
+
+    const svg = $("trend-svg");
+    const desc = $("trend-desc");
+    svg.replaceChildren(desc);
+    for (let v = 0; v <= top + 1e-9; v += step) {
+      svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }));
+      svg.append(svgEl("text", { x: L - 6, y: y(v) + 3.5, "text-anchor": "end", class: "axis" }, axisLabel(v)));
+    }
+    series.forEach((s, i) => {
+      const cx = L + slot * i + slot / 2;
+      const sel = s.month === trendMonth;
+      if (s.total > 0) {
+        const x0 = cx - bw / 2, y0 = y(s.total), yb = y(0);
+        const rr = Math.min(4, (yb - y0), bw / 2);
+        // 上だけ角を丸めた棒（下は0の線にそろえる）
+        svg.append(svgEl("path", {
+          class: "bar" + (sel ? " sel" : ""),
+          d: `M${x0},${yb} V${y0 + rr} Q${x0},${y0} ${x0 + rr},${y0} H${x0 + bw - rr} Q${x0 + bw},${y0} ${x0 + bw},${y0 + rr} V${yb} Z`,
+        }));
+      }
+      const [yy, mm] = s.month.split("-").map(Number);
+      const xl = (i === 0 || mm === 1) && yy !== new Date().getFullYear() ? `${String(yy).slice(2)}年${mm}月` : `${mm}月`;
+      svg.append(svgEl("text", { x: cx, y: H - 6, "text-anchor": "middle", class: "axis" + (sel ? " sel" : "") }, xl));
+      if (sel) {
+        svg.append(svgEl("text", { x: cx, y: y(s.total) - 5, "text-anchor": "middle", class: "val" }, yen(s.total)));
+      }
+      // タップしやすいよう、棒より広い範囲を当たり判定にする
+      const hit = svgEl("rect", { x: L + slot * i, y: T - 14, width: slot, height: H - T - B + 14, class: "hit", tabindex: "0", role: "button", "aria-label": `${monthLabel(s.month)} ${yen(s.total)}` });
+      const pick = () => { trendMonth = s.month; render(); };
+      hit.addEventListener("click", pick);
+      hit.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+      svg.append(hit);
+    });
+    desc.textContent = `${trendCategory || "すべての項目"}の月ごとの合計：` + series.map((s) => `${monthLabel(s.month)} ${yen(s.total)}`).join("、");
+
+    // 選んだ月の内訳（数字で）
+    const cur = series.find((s) => s.month === trendMonth);
+    const det = $("trend-detail");
+    det.replaceChildren();
+    const head = el("div", "trend-head");
+    head.append(el("span", null, `${monthLabel(cur.month)}${trendCategory ? `・${trendCategory}` : ""}（${cur.count}件）`), el("span", "num", yen(cur.total)));
+    det.append(head);
+    if (!trendCategory && cur.count) {
+      const ul = el("ul");
+      Calc.byCategory(ids, state.expenses.filter((e) => Calc.monthOf(e) === cur.month)).forEach((c) => {
+        const li = el("li");
+        li.append(el("span", null, c.category), el("span", "cnt", `${c.count}件`), el("span", "num", yen(c.amount)));
+        ul.append(li);
+      });
+      det.append(ul);
+    }
+  }
+  $("trend-category").addEventListener("change", (ev) => { trendCategory = ev.target.value; render(); });
 
   $("period").addEventListener("change", (ev) => {
     period = ev.target.value;
