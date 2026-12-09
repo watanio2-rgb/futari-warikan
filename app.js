@@ -794,7 +794,7 @@
 
     const svg = $("trend-svg");
     const desc = $("trend-desc");
-    svg.replaceChildren(desc);
+    svg.replaceChildren(desc, svg.querySelector("defs"));
     for (let v = 0; v <= top + 1e-9; v += step) {
       svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }));
       svg.append(svgEl("text", { x: L - 6, y: y(v) + 3.5, "text-anchor": "end", class: "axis" }, axisLabel(v)));
