@@ -12,7 +12,8 @@ const srv = http.createServer((q, r) => {
 const CONFIG = `window.FIREBASE_CONFIG={apiKey:"demo-key",authDomain:"x",projectId:"demo-warikan",appId:"x"};window.FIREBASE_EMULATOR={auth:"127.0.0.1:9099",firestore:"127.0.0.1:8080"};`;
 // showAllTabs: 機能のテストでは、タブに関係なく全部のカードを表示して操作する（タブ自体は別にテストする）
 async function phone(b, mutateConfig = true, showAllTabs = true) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  // service worker（オフライン対応）は tests/pwa.e2e.js で確かめる。ここでは通信の差し替えを確実にするため止める
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
   await ctx.route('https://www.gstatic.com/firebasejs/**', (rt) => {
     const f = FB + rt.request().url().split('/').pop();
     rt.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(f) });
